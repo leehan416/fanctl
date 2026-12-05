@@ -9,12 +9,12 @@ f.log = lambda message: None
 
 K0, K1, TAMB, CAP, HEAT = 0.30, 0.13, 25.0, 180.0, 0.6
 
-def run(watts_seq, low_range, t0=45.0):
+def run(watts_seq, low_range, t0=45.0, noise=lambda i: 0.0):
     st = f.state
     st.update(machine="Mac16,8", fans=2, fan_min=2317.0, fan_max=7826.0,
               profile="balanced", manual=True, rpm=2317.0, written=2317.0,
               integ=0.0, trend=0.0, last_temp=t0, temp=t0, cool=0, ticks=0,
-              low_range=low_range, in_low=False, w_ff=watts_seq[0], w_slow=watts_seq[0],
+              low_range=low_range, in_low=False, t_slow=None, w_ff=watts_seq[0], w_slow=watts_seq[0],
               gains={}, tm=f.tm_init(), override=None, temps=[], smc_fails=0, smc_until=0)
     f.write_rpm = lambda r: (st.__setitem__("written", r), st.__setitem__("manual", True), True)[-1]
     f.read_fan_field = lambda k: st["rpm"] if k == "F0Ac" else 1.0
@@ -23,9 +23,9 @@ def run(watts_seq, low_range, t0=45.0):
     f.save_model = lambda *a, **k: None
     f.smc_manual_mode = lambda: True
     T = t0; trace = []
-    for W in watts_seq:
+    for i, W in enumerate(watts_seq):
         f.read_power_watts = lambda w=W: w
-        f.control_tick(T)          # 不强制 manual：交还系统后按真实分支走
+        f.control_tick(T + noise(i))          # 不强制 manual：交还系统后按真实分支走
         rpm = st["rpm"]
         h = K0 + K1 * rpm / 1000
         T += ((W * HEAT) - h * (T - TAMB)) / CAP * 3
@@ -72,6 +72,13 @@ print("4) 迟滞：温度在阈值附近摆动不应频繁进出")
 tr = run([26.0] * 400, low_range=True)
 flips = sum(1 for i in range(1, len(tr)) if tr[i][2] != tr[i-1][2])
 check("进出次数 ≤ 6", flips <= 6, "实际 %d 次" % flips)
+
+print("5) 轻载下核心温度瞬时尖峰不应引发反复起停")
+# 短任务让核心温度单拍跳高数度、下一拍即回落
+tr = run([8.0] * 400, low_range=True, noise=lambda i: {0: 8.0, 4: 4.0, 5: 3.0}.get(i % 9, 0.0))
+starts = sum(1 for i in range(101, 400) if tr[i - 1][0] == 0 and tr[i][0] > 0)
+check("稳定后起转次数 ≤ 1", starts <= 1, "实际 %d 次" % starts)
+check("仍能保持停转", tr[-1][0] == 0, "末端 %d rpm" % tr[-1][0])
 
 print("\n总计: %s" % ("全部通过" if ok else "存在失败"))
 sys.exit(0 if ok else 1)

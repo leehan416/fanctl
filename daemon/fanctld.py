@@ -79,6 +79,8 @@ LOW_SPIN_FRAC = 0.45        # 物理最低转速估计 ≈ 标称最低 × 0.45�
 LOW_SPIN_ABS = 700.0        # 估计值的绝对下限，防某些机型标称值过低
 LOW_MARGIN_ON = 8.0         # 温度低于「目标−此值」才允许进入低转区
 LOW_MARGIN_OFF = 4.0        # 温度回升到「目标−此值」立即退出（迟滞）
+LOW_TEMP_ALPHA = 0.2        # 低转区判定所用温度的平滑系数（每拍）：滤掉单拍尖峰，真升温数拍内即跟上
+LOW_START_TICKS = 3         # 停转中需连续 N 拍要求转动才起转；真升温会退出低转区，不受此限
 LOW_POWER_MAX = 30.0        # 功耗高于此值不进低转区，留足散热余量
 RELEASE_HOLD = 24           # 连续 N 拍低温才交还系统（~72s）
 BATT_POLL = 30
@@ -118,7 +120,7 @@ state = {
     "fan_min": FAN_MIN_DEFAULT, "fan_max": FAN_MAX_DEFAULT, "fans": 0,
     "fan_mode_key": None,
     "ticks": 0, "hist_n": 0, "watts_good": None, "tm": None, "machine": None,
-    "low_range": False, "in_low": False,
+    "low_range": False, "in_low": False, "t_slow": None, "start_req": 0,
     # batt_ctl: 用户是否允许电池供电时继续调速；on_batt: 当前正以该方式运行；
     # ac_profile: 电池期间暂存的插电性格，插回电源时恢复（落盘的也始终是它）
     "batt_ctl": False, "on_batt": False, "ac_profile": None,
@@ -857,6 +859,8 @@ def switch_battery(on):
 def control_tick(temp):
     state["ticks"] += 1
     state["temp"] = temp
+    slow = temp if state["t_slow"] is None else state["t_slow"]
+    state["t_slow"] = slow + LOW_TEMP_ALPHA * (temp - slow)
     now_ts = time.time()
     gap = now_ts - state.get("last_tick", now_ts)
     state["last_tick"] = now_ts
@@ -961,16 +965,13 @@ def control_tick(temp):
         demand += min(0.5, state["trend"] * 4.0)
     demand = max(0.0, min(1.0, demand))
     state["ff_demand"] = demand
-    # 低转区判定：温度有足够富余、没有上升趋势、功耗不高时，才把下限放到 0。
+    # 低转区判定：温度有足够富余、功耗不高时，才把下限放到 0。
+    # 用平滑温度而非瞬时值：核心温度单拍就能跳数度，按瞬时值或其趋势判定会让风扇反复起停。
     # 迟滞：进入要 target−8，退出只要 target−4，避免在阈值附近反复停转/起转。
     floor = fan_min
     if state["low_range"]:
         margin = LOW_MARGIN_OFF if state["in_low"] else LOW_MARGIN_ON
-        # 趋势门槛同样带迟滞：停转后温度自然回升是必然结果，若用进入时的严格门槛
-        # 去判定"是否继续停转"，会立刻被自己造成的回温踢出低转区，形成停/转振荡。
-        trend_gate = 0.15 if state["in_low"] else 0.02
-        if (temp < p["target"] - margin and state["trend"] <= trend_gate
-                and (watts or 0.0) < LOW_POWER_MAX):
+        if state["t_slow"] < p["target"] - margin and (watts or 0.0) < LOW_POWER_MAX:
             floor = 0.0
             state["in_low"] = True
         else:
@@ -1012,6 +1013,7 @@ def control_tick(temp):
     # 但仍保持缓坡（最多 2.5 倍），不出现突然的转速跳水。
     slack = max(0.0, (p["target"] - temp - 3.0) / 5.0)
     rate_down = p["down"] * (1.0 + min(1.5, slack))
+    stopped = state["rpm"] <= 0
     raw_delta = cmd - state["rpm"]
     delta = max(-rate_down, min(rate_up, raw_delta))
     if raw_delta != delta:
@@ -1021,7 +1023,9 @@ def control_tick(temp):
     # 死区处理：0 与起转门限之间风扇无法稳定运行。停转与起转本身就是阶跃，
     # 对其做斜率限制没有物理意义（且会让转速卡在死区中段被反复弹回），因此直接跳变。
     sf = spin_floor()
-    if floor <= 0 and cmd <= sf * 0.6:
+    want_spin = floor > 0 or cmd > sf * 0.6
+    state["start_req"] = state["start_req"] + 1 if stopped and want_spin else 0
+    if not want_spin or (stopped and floor <= 0 and state["start_req"] < LOW_START_TICKS):
         state["rpm"] = 0.0              # 指令要求停转 → 立即停（斜率限制对停转无意义）
     elif 0 < state["rpm"] < sf:
         # 死区不可驻留：无论指令从哪一侧带进来，风扇都跑不了这个转速，

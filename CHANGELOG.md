@@ -13,11 +13,13 @@ available as a git tag.
 **EN**
 - **Optional fan control on battery**: `fanctl battery on` or the control-panel checkbox (off by default). Unplugging switches to the new Power Saver profile; plugging back in restores the previous one. On battery, power is taken from battery discharge because `SystemPowerIn` reads 0.
 - Control panel: the low-speed option no longer overlaps the temperature-unit row; button widths adapt to each language and the low-speed hint is no longer cut off.
+- Low-speed mode: brief CPU temperature spikes no longer make a stopped fan start and stop repeatedly. The decision uses a smoothed temperature, and a stopped fan needs a sustained request to spin up.
 - `make install` now restarts a running menu bar app, so the new version actually shows up.
 
 **中文**
 - **可选：用电池时继续调速**：`fanctl battery on` 或控制面板勾选（默认关闭）。拔电切到新增的省电档，插回恢复原性格。电池下 `SystemPowerIn` 为 0，功耗改取电池放电功率。
 - 控制面板：低转速选项不再与温度单位行重叠；按钮宽度随语言自适应，低转速说明不再被截断。
+- 低转速模式：CPU 温度瞬时尖峰不再让停转的风扇反复起停。判定改用平滑温度，停转中需持续要求转动才起转。
 - `make install` 会重启正在运行的菜单栏程序，新版立即生效。
 
 ## 2.7.1 — M5 Max fan control · M5 Max 控扇适配

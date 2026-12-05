@@ -847,8 +847,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         }
         root.addSubview(speed)
 
-        let bw: CGFloat = (340 - 16) / 3
-        smartPop = NSPopUpButton(frame: NSRect(x: 24, y: 402, width: bw + 14, height: 32), pullsDown: true)
+        smartPop = NSPopUpButton(frame: NSRect(x: 24, y: 402, width: 100, height: 32), pullsDown: true)
         smartPop.addItem(withTitle: T("smart"))
         for (code, key) in [("quiet", "pQuiet"), ("balanced", "pBalanced"), ("cool", "pCool"), ("eco", "pEco")] {
             smartPop.addItem(withTitle: T(key))
@@ -857,14 +856,25 @@ final class PanelController: NSObject, NSWindowDelegate {
             smartPop.lastItem?.action = #selector(panelPickProfile(_:))
         }
         root.addSubview(smartPop)
-        for (i, (title, verb)) in [(T("maxSpeed"), "max"), (T("restoreSys"), "pause")].enumerated() {
+        var row: [NSButton] = [smartPop]
+        for (title, verb) in [(T("maxSpeed"), "max"), (T("restoreSys"), "pause")] {
             let b = NSButton(title: title, target: self, action: #selector(modeButton(_:)))
             b.bezelStyle = .rounded
             b.controlSize = .large
             b.font = .systemFont(ofSize: 12)
             b.identifier = NSUserInterfaceItemIdentifier(verb)
-            b.frame = NSRect(x: 24 + 14 + CGFloat(i + 1) * (bw + 8), y: 402, width: bw - 7, height: 32)
             root.addSubview(b)
+            row.append(b)
+        }
+        // 各语言文案长短悬殊：按所需宽度比例分配 340pt，仍放不下的以省略号收尾并给出提示
+        let need = row.map { $0.sizeThatFits(NSSize(width: 1000, height: 32)).width }
+        let scale = (340 - 16) / need.reduce(0, +)
+        var bx: CGFloat = 24
+        for (b, w) in zip(row, need) {
+            b.frame = NSRect(x: bx, y: 402, width: w * scale, height: 32)
+            b.cell?.lineBreakMode = .byTruncatingTail
+            if scale < 1 { b.toolTip = b.title }
+            bx += w * scale + 8
         }
 
         root.addSubview(separator(y: 444))
@@ -880,32 +890,32 @@ final class PanelController: NSObject, NSWindowDelegate {
         let lowHint = NSTextField(wrappingLabelWithString: T("lowRangeHint"))
         lowHint.font = .systemFont(ofSize: 11)
         lowHint.textColor = .tertiaryLabelColor
-        lowHint.frame = NSRect(x: 42, y: 572, width: 322, height: 30)
+        lowHint.frame = NSRect(x: 42, y: 572, width: 322, height: 42)
         root.addSubview(loginBox)
         root.addSubview(iconBox)
         root.addSubview(powerBox)
         root.addSubview(lowBox)
         root.addSubview(lowHint)
-        battBox.frame = NSRect(x: 24, y: 606, width: 340, height: 20)
+        battBox.frame = NSRect(x: 24, y: 618, width: 340, height: 20)
         battBox.target = self; battBox.action = #selector(toggleBattCtl)
         root.addSubview(battBox)
         let unitLabel = NSTextField(labelWithString: "🌡 " + T("tempUnit"))
         unitLabel.font = .systemFont(ofSize: 13)
-        unitLabel.frame = NSRect(x: 24, y: 638, width: 110, height: 20)
+        unitLabel.frame = NSRect(x: 24, y: 650, width: 164, height: 20)
         root.addSubview(unitLabel)
         unitSeg = NSSegmentedControl(labels: [T("unitAuto"), "°C", "°F"],
                                      trackingMode: .selectOne, target: self,
                                      action: #selector(pickUnit(_:)))
-        unitSeg.frame = NSRect(x: 138, y: 634, width: 226, height: 26)
+        unitSeg.frame = NSRect(x: 190, y: 646, width: 174, height: 26)
         unitSeg.selectedSegment = ["auto", "c", "f"].firstIndex(
             of: UserDefaults.standard.string(forKey: tempUnitKey) ?? "auto") ?? 0
         root.addSubview(unitSeg)
 
         let langLabel = NSTextField(labelWithString: "🌐 " + T("language"))
         langLabel.font = .systemFont(ofSize: 13)
-        langLabel.frame = NSRect(x: 24, y: 668, width: 110, height: 20)
+        langLabel.frame = NSRect(x: 24, y: 680, width: 164, height: 20)
         root.addSubview(langLabel)
-        let pop = NSPopUpButton(frame: NSRect(x: 138, y: 664, width: 226, height: 26))
+        let pop = NSPopUpButton(frame: NSRect(x: 190, y: 676, width: 174, height: 26))
         let current = UserDefaults.standard.string(forKey: langOverrideKey)
         for (code, name) in langChoices {
             pop.addItem(withTitle: code == nil ? T("langSystem") : name)
@@ -917,7 +927,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         root.addSubview(pop)
 
         let hint = NSTextField(wrappingLabelWithString: T("hint"))
-        hint.frame = NSRect(x: 24, y: 696, width: 340, height: 44)
+        hint.frame = NSRect(x: 24, y: 708, width: 340, height: 44)
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
         root.addSubview(hint)
@@ -926,25 +936,25 @@ final class PanelController: NSObject, NSWindowDelegate {
         mail.isBordered = false
         mail.contentTintColor = .linkColor
         mail.font = .systemFont(ofSize: 11)
-        mail.frame = NSRect(x: 20, y: 746, width: 200, height: 18)
+        mail.frame = NSRect(x: 20, y: 758, width: 200, height: 18)
         let site = NSButton(title: "🌐 tomeageer.com", target: self, action: #selector(openSite))
         site.isBordered = false
         site.contentTintColor = .linkColor
         site.font = .systemFont(ofSize: 11)
-        site.frame = NSRect(x: 228, y: 746, width: 140, height: 18)
+        site.frame = NSRect(x: 228, y: 758, width: 140, height: 18)
         root.addSubview(mail)
         root.addSubview(site)
 
         let ver = NSTextField(labelWithString: "Fanctl v\(appVersion)")
         ver.font = .systemFont(ofSize: 11)
         ver.textColor = .tertiaryLabelColor
-        ver.frame = NSRect(x: 24, y: 772, width: 150, height: 16)
+        ver.frame = NSRect(x: 24, y: 784, width: 150, height: 16)
         root.addSubview(ver)
         let upd = NSButton(title: T("checkUpdate"), target: self, action: #selector(checkUpd))
         upd.isBordered = false
         upd.contentTintColor = .linkColor
         upd.font = .systemFont(ofSize: 11)
-        upd.frame = NSRect(x: 228, y: 770, width: 140, height: 18)
+        upd.frame = NSRect(x: 204, y: 782, width: 164, height: 18)
         root.addSubview(upd)
 
         window.contentView = root

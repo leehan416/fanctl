@@ -23,6 +23,12 @@ cp -R build/Fanctl.app /Applications/
 mkdir -p "$REAL_HOME/Library/LaunchAgents"
 install -o "$REAL_USER" -m 644 launchd/io.fanctl.menubar.plist "$REAL_HOME/Library/LaunchAgents/"
 sudo -u "$REAL_USER" launchctl bootout "gui/$REAL_UID/io.fanctl.menubar" 2>/dev/null || true
+# 手动打开的旧实例不归 launchd 管，bootout 停不掉；它还在时新版会被单实例守卫直接退出
+pkill -U "$REAL_UID" -x fanctl-bar 2>/dev/null || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -U "$REAL_UID" -x fanctl-bar >/dev/null || break
+    sleep 0.5
+done
 sudo -u "$REAL_USER" launchctl bootstrap "gui/$REAL_UID" \
     "$REAL_HOME/Library/LaunchAgents/io.fanctl.menubar.plist"
 

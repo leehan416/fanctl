@@ -291,7 +291,7 @@ CHARGE_HEAT_FRACTION = 0.1   # 充电功率中最终留在机内变成热的比�
 def parse_battery_power(out):
     """解析 ioreg AppleSmartBattery 文本 → (整机输入功率 W, 充电功率 W)。
     Amperage 为有符号毫安（放电时以 64 位补码打印成大整数）。
-    电池供电时 SystemPowerIn 为 0，整机功耗改取放电功率（电流×电压）。"""
+    放电时整机功耗 = 适配器输入 + 放电功率（纯电池供电时前者为 0）。"""
     m = re.search(r'"SystemPowerIn"\s*=\s*(\d+)', out)
     sys_in = int(m.group(1)) / 1000.0 if m else None
     ma = re.search(r'"Amperage"\s*=\s*(\d+)', out)
@@ -303,8 +303,8 @@ def parse_battery_power(out):
             amp -= 1 << 64
         if amp > 50:                     # >50mA 才算在充电（滤噪声）
             charge = amp * int(mv.group(1)) / 1e6
-        elif amp < 0 and not sys_in:
-            sys_in = -amp * int(mv.group(1)) / 1e6
+        elif amp < 0:
+            sys_in = (sys_in or 0.0) - amp * int(mv.group(1)) / 1e6
     return sys_in, charge
 
 
@@ -846,10 +846,10 @@ def switch_battery(on):
     stop_macmon()                        # 采样间隔不同，下一轮重启
     if on:
         state["ac_profile"], state["profile"] = state["profile"], "eco"
-        if state["override"] == "custom":    # 插电时的定速不带进电池；用户的"交还系统"则保留
-            state["override"] = None
     else:
         state["profile"], state["ac_profile"] = state["ac_profile"], None
+    if state["override"] == "custom":    # 定速不跨电源切换；用户的"交还系统"则保留
+        state["override"] = None
     state.update(on_batt=on, integ=0.0, trend=0.0, last_temp=None, temps=[], cool=0)
     log("battery saver %s (profile=%s)" % ("on" if on else "off", state["profile"]))
 

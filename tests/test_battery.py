@@ -76,6 +76,8 @@ class BatteryTests(unittest.TestCase):
         self.assertEqual(p(ioreg(40000, 2000)), (40.0, 24.0))
         self.assertEqual(p(ioreg(0, -1000)), (12.0, 0.0))     # discharging, adapter reads 0
         self.assertEqual(p(ioreg(0, 0))[0], 0.0)
+        self.assertEqual(p(ioreg(5, -1000)), (12.005, 0.0))   # snapshot taken while plugging in
+        self.assertEqual(p(ioreg(30000, -1000)), (42.0, 0.0)) # adapter too weak, battery assists
 
     def test_default_still_yields_on_battery(self):
         self.assertEqual(self.loop([(False, None), (False, None)]), [])
@@ -87,6 +89,11 @@ class BatteryTests(unittest.TestCase):
         ticks = self.loop([(True, None), (False, None), (True, None)])
         self.assertEqual(ticks, [("cool", "custom", 3000), ("eco", None, 6000),
                                  ("cool", None, 3000)])
+
+    def test_fixed_speed_set_on_battery_ends_on_replug(self):
+        self.f.state.update(batt_ctl=True, profile="cool", fan_min=2000.0, fan_max=6000.0)
+        ticks = self.loop([(False, "set 2317"), (True, None)])
+        self.assertEqual([t[:2] for t in ticks], [("eco", "custom"), ("cool", None)])
 
     def test_pause_survives_unplug(self):
         self.f.state.update(batt_ctl=True, override="pause")

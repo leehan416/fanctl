@@ -34,7 +34,7 @@ Fan utilities have existed for years. They give you a slider, or a static "at X 
 - 🧠 **Learns your machine** — the power→RPM→cooling relationship is measured at steady state, persisted, and keeps improving the longer it runs; two Macs end up with two different controllers
 - 🌊 **Glides, never howls** — PI feedback converges on the exact equilibrium RPM and slew-rate limiting caps every change, so speed transitions stay below the ear's radar
 - 🔇 **Can go below the vendor minimum — or stop entirely** — the SMC's advertised floor (2317 RPM here) turns out to be advisory, not enforced. With headroom and a light load, Fanctl drives the fans down to their true spin floor or stops them outright; any warmth and they return to the normal range immediately
-- 🍃 **Steps aside on battery** — releases control and stops sampling entirely; zero battery cost
+- 🍃 **Steps aside on battery** — by default releases control and stops sampling entirely; or opt in to keep control on battery with the **Power Saver** profile
 - 🆓 **Free and open source** — MIT, no Pro tier, no subscription, ~2,600 lines you can audit in one sitting
 
 Here is what that looks like on real data — a 3-minute 10-thread CPU burn, captured straight from the daemon's own 3-second telemetry:
@@ -58,7 +58,7 @@ Power steps up → fans respond in **6 s** (before the die warms) → temperatur
 1. **[Download Fanctl.zip](https://github.com/TomEageer/fanctl/releases/latest/download/Fanctl.zip)** and unzip
 2. Drag `Fanctl.app` into **Applications**, then **right-click → Open** (ad-hoc signed)
 3. Click **Install** when prompted — one admin password sets up the background service, it runs at boot from then on
-4. Pick a profile: **Quiet** (58 °C, hard RPM ceiling), **Balanced** (55 °C), or **Cool** (48 °C)
+4. Pick a profile: **Quiet** (58 °C, hard RPM ceiling), **Balanced** (55 °C), **Cool** (48 °C), or **Power Saver** (65 °C)
 
 Everything is bundled — SMC tool, control daemon, [macmon](https://github.com/vladkens/macmon) for sensors. No Homebrew, no Terminal.
 
@@ -138,7 +138,9 @@ Under light load, yes. Under sustained heavy load (compiling, local LLMs), physi
 <details>
 <summary><b>Does it drain battery?</b></summary>
 
-No — on battery power Fanctl releases fan control and stops sampling entirely.
+Not by default — on battery power Fanctl releases fan control and stops sampling entirely.
+
+If you turn on "Keep controlling fans on battery" in the control panel (or run `fanctl battery on`), it switches to the Power Saver profile (65 °C target, RPM ceiling, half the sampling rate) when unplugged and restores your previous profile when plugged back in. That costs some battery for sampling and fan power.
 
 </details>
 

@@ -8,6 +8,16 @@ available as a git tag.
 
 ---
 
+## Unreleased
+
+**EN**
+- **Optional fan control on battery**: `fanctl battery on` or the control-panel checkbox (off by default). Unplugging switches to the new Power Saver profile; plugging back in restores the previous one. On battery, power is taken from battery discharge because `SystemPowerIn` reads 0.
+- Control panel: the low-speed option no longer overlaps the temperature-unit row.
+
+**中文**
+- **可选：用电池时继续调速**：`fanctl battery on` 或控制面板勾选（默认关闭）。拔电切到新增的省电档，插回恢复原性格。电池下 `SystemPowerIn` 为 0，功耗改取电池放电功率。
+- 控制面板：低转速选项不再与温度单位行重叠。
+
 ## 2.7.1 — M5 Max fan control · M5 Max 控扇适配
 
 **EN**

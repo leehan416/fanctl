@@ -104,6 +104,10 @@ PROFILES = {
                      down=120.0, spike=45.0, ff_scale=1.00, cap_frac=1.00, ff_margin=8.0),
     "cool":     dict(target=48.0, kp=130.0, ki=8.0, kd=450.0, up=(300.0, 500.0, 800.0),
                      down=150.0, spike=60.0, ff_scale=1.25, cap_frac=1.00, ff_margin=5.0),
+    # eco: 电池省电档。目标温度高，轻载时基本不接管；电池下功耗遥测约 60s 才更新一次，
+    #      突增预压制失去意义故关闭，以温度反馈为主。
+    "eco":      dict(target=65.0, kp=45.0,  ki=4.0, kd=200.0, up=(150.0, 300.0, 500.0),
+                     down=150.0, spike=0.0,  ff_scale=0.50, cap_frac=0.75, ff_margin=8.0),
 }
 
 state = {
@@ -115,6 +119,9 @@ state = {
     "fan_mode_key": None,
     "ticks": 0, "hist_n": 0, "watts_good": None, "tm": None, "machine": None,
     "low_range": False, "in_low": False,
+    # batt_ctl: 用户是否允许电池供电时继续调速；on_batt: 当前正以该方式运行；
+    # ac_profile: 电池期间暂存的插电性格，插回电源时恢复（落盘的也始终是它）
+    "batt_ctl": False, "on_batt": False, "ac_profile": None,
 }
 macmon_proc = None
 
@@ -283,7 +290,8 @@ CHARGE_HEAT_FRACTION = 0.1   # 充电功率中最终留在机内变成热的比�
 
 def parse_battery_power(out):
     """解析 ioreg AppleSmartBattery 文本 → (整机输入功率 W, 充电功率 W)。
-    Amperage 为有符号毫安（放电时以 64 位补码打印成大整数）。"""
+    Amperage 为有符号毫安（放电时以 64 位补码打印成大整数）。
+    电池供电时 SystemPowerIn 为 0，整机功耗改取放电功率（电流×电压）。"""
     m = re.search(r'"SystemPowerIn"\s*=\s*(\d+)', out)
     sys_in = int(m.group(1)) / 1000.0 if m else None
     ma = re.search(r'"Amperage"\s*=\s*(\d+)', out)
@@ -295,6 +303,8 @@ def parse_battery_power(out):
             amp -= 1 << 64
         if amp > 50:                     # >50mA 才算在充电（滤噪声）
             charge = amp * int(mv.group(1)) / 1e6
+        elif amp < 0 and not sys_in:
+            sys_in = -amp * int(mv.group(1)) / 1e6
     return sys_in, charge
 
 
@@ -665,6 +675,8 @@ def load_model():
         state["profile"] = m["profile"]
     if isinstance(m.get("low_range"), bool):
         state["low_range"] = m["low_range"]
+    if isinstance(m.get("batt_ctl"), bool):
+        state["batt_ctl"] = m["batt_ctl"]
     log("model loaded: profile=%s gains=%s" % (state["profile"], state["gains"]))
 
 
@@ -678,8 +690,9 @@ def save_model(force=False):
             "gains": {k: round(v, 2) for k, v in state["gains"].items()},
             "ffmap": {k: [round(x, 1) for x in v]
                       for k, v in state.get("ffmap", {}).items()},
-            "profile": state["profile"], "updated": now, "machine": state["machine"],
-            "low_range": state["low_range"],
+            "profile": state["ac_profile"] or state["profile"],
+            "updated": now, "machine": state["machine"],
+            "low_range": state["low_range"], "batt_ctl": state["batt_ctl"],
             "thermal": {"S": state["tm"]["S"], "b": state["tm"]["b"],
                         "syy": state["tm"]["syy"], "n": state["tm"]["n"],
                         "dim": TM_DIM}}))
@@ -704,6 +717,7 @@ def write_status(mode):
             "profile": state["profile"],
             "fanMin": int(state["fan_min"]), "fanMax": int(state["fan_max"]),
             "lowRange": state["low_range"], "inLow": state["in_low"],
+            "battCtl": state["batt_ctl"],
             "spinFloor": int(spin_floor()),
             "fans": state["fans"], "err": state["err"],
             # UI 用它把功耗折合成"守住当前目标温度所需的转速"，两线才可直接比较
@@ -752,7 +766,8 @@ def append_history(mode):
 
 def read_command():
     """消费命令文件。目录权限限定为 root:admin 0770；动词仍走严格白名单。
-    合法: pause | resume | max | set <rpm> | profile <name> | target <c> | resetmodel"""
+    合法: pause | resume | max | set <rpm> | profile <name> | target <c> | resetmodel
+          | lowrange on/off | battery on/off"""
     try:
         with open(CMD) as f:
             verb = f.read(64).strip()
@@ -760,7 +775,7 @@ def read_command():
     except OSError:
         return None
     if verb in ("pause", "resume", "max", "resetmodel",
-                "lowrange on", "lowrange off"):
+                "lowrange on", "lowrange off", "battery on", "battery off"):
         return verb
     if verb.startswith("profile ") and verb.split()[1] in PROFILES:
         return verb
@@ -787,6 +802,11 @@ def handle_command():
         state["model_dirty"] = True
         save_model(force=True)
         log("extended low range -> %s" % ("on" if state["low_range"] else "off"))
+    elif verb.startswith("battery "):
+        state["batt_ctl"] = verb.endswith(" on")    # 性格切换由主循环 switch_battery 负责
+        state["model_dirty"] = True
+        save_model(force=True)
+        log("battery control -> %s" % ("on" if state["batt_ctl"] else "off"))
     elif verb == "resetmodel":
         state["gains"] = {}
         state["ffmap"] = {}
@@ -819,6 +839,19 @@ def handle_command():
         state.update(integ=0.0, trend=0.0, last_temp=None, temps=[], cool=0)
         write_rpm(rpm)
         log("override: manual %d rpm" % rpm)
+
+
+def switch_battery(on):
+    """进入/离开电池省电调速：切到 eco 并暂存插电性格，离开时恢复。"""
+    stop_macmon()                        # 采样间隔不同，下一轮重启
+    if on:
+        state["ac_profile"], state["profile"] = state["profile"], "eco"
+        if state["override"] == "custom":    # 插电时的定速不带进电池；用户的"交还系统"则保留
+            state["override"] = None
+    else:
+        state["profile"], state["ac_profile"] = state["ac_profile"], None
+    state.update(on_batt=on, integ=0.0, trend=0.0, last_temp=None, temps=[], cool=0)
+    log("battery saver %s (profile=%s)" % ("on" if on else "off", state["profile"]))
 
 
 def control_tick(temp):
@@ -904,7 +937,8 @@ def control_tick(temp):
     hist = state.setdefault("dtq", [])
     hist.append((now, temp))
     del hist[:-5]
-    if w > 8 and state["act"] > 0 and len(hist) == 5:
+    # 电池下功耗值滞后约一分钟，与 3 秒级的温度斜率对不上，不喂给辨识
+    if w > 8 and state["act"] > 0 and len(hist) == 5 and not state["on_batt"]:
         t0 = hist[0][0]
         xs = [p[0] - t0 for p in hist]
         ys = [p[1] for p in hist]
@@ -1017,7 +1051,8 @@ def control_tick(temp):
 
 def start_macmon():
     global macmon_proc
-    macmon_proc = subprocess.Popen([MACMON, "pipe", "-i", "3000"],
+    interval = "6000" if state["on_batt"] else "3000"    # 电池下减半采样，省电
+    macmon_proc = subprocess.Popen([MACMON, "pipe", "-i", interval],
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                    text=True)
 
@@ -1077,12 +1112,18 @@ def main():
     log("fanctld started (profile=%s target=%.0f)" % (state["profile"], prof()["target"]))
     try:
         while True:
-            if not on_ac_power():
+            ac = on_ac_power()
+            batt = not ac and state["batt_ctl"]
+            if batt != state["on_batt"]:
+                switch_battery(batt)
+            if not ac and not batt:
                 stop_macmon()
                 if state["manual"]:
                     set_auto("(on battery)")
                 state["override"] = None
                 handle_command()         # 电池期间也消费命令，避免插电瞬间批量生效
+                if state["batt_ctl"]:    # 刚被打开：立即进入省电调速
+                    continue
                 write_status("battery")
                 time.sleep(BATT_POLL)
                 continue

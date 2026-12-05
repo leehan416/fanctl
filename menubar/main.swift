@@ -20,6 +20,7 @@ var ffGain = 110.0             // 由守护进程回填：每瓦发热需要多�
 struct ThermalModel { var k0: Double; var k1: Double; var tamb: Double; var n: Int }
 var thermal: ThermalModel? = nil
 var lowRangeOn = false          // 由守护进程状态回填
+var battCtlOn = false           // 同上：电池供电时是否继续调速
 var spinFloor = 1000.0
 func dissipation(rpm: Double, temp: Double) -> Double? {
     guard let m = thermal else { return nil }
@@ -129,6 +130,16 @@ let L10N: [String: [String: String]] = [
                      "es": "Frío", "fr": "Frais", "de": "Kühl", "ru": "Прохладный"],
     "installDone":  ["en": "Background service installed and running.", "zh": "后台服务已安装并运行。", "ja": "バックグラウンドサービスをインストールし実行中です。", "ko": "백그라운드 서비스가 설치되어 실행 중입니다.",
                      "es": "Servicio instalado y en ejecución.", "fr": "Service installé et en cours d'exécution.", "de": "Dienst installiert und aktiv.", "ru": "Служба установлена и работает."],
+    "pEco":         ["en": "Power Saver", "zh": "省电", "ja": "省電力", "ko": "절전",
+                     "es": "Ahorro", "fr": "Économie", "de": "Sparen", "ru": "Экономия"],
+    "battCtl":      ["en": "Keep controlling fans on battery (Power Saver)",
+                     "zh": "用电池时继续调速（省电档）",
+                     "ja": "バッテリー時も制御を継続（省電力）",
+                     "ko": "배터리 사용 시에도 팬 제어(절전 모드)",
+                     "es": "Controlar también con batería (ahorro)",
+                     "fr": "Contrôler aussi sur batterie (économie)",
+                     "de": "Auch im Akkubetrieb steuern (Sparen)",
+                     "ru": "Управлять и от батареи (экономия)"],
     "lowRange":     ["en": "Allow low speed and full stop (quieter)",
                      "zh": "允许低转速与停转（更安静）",
                      "ja": "低回転・停止を許可（より静か）",
@@ -304,6 +315,7 @@ func profileName(_ pf: String) -> String {
     switch pf {
     case "quiet": return T("pQuiet")
     case "cool":  return T("pCool")
+    case "eco":   return T("pEco")
     default:      return T("pBalanced")
     }
 }
@@ -482,6 +494,7 @@ final class ChartView: NSView {
         func bandColor(_ s: Sample) -> NSColor {
             if s.mode == "manual" {
                 switch s.pf {                       // 智能调速按性格分深浅
+                case "eco":   return NSColor.systemGreen.withAlphaComponent(0.15)
                 case "quiet": return NSColor.systemBlue.withAlphaComponent(0.07)
                 case "cool":  return NSColor.systemBlue.withAlphaComponent(0.28)
                 default:      return NSColor.systemBlue.withAlphaComponent(0.15)
@@ -781,6 +794,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     let iconBox  = NSButton(checkboxWithTitle: T("showIcon"), target: nil, action: nil)
     let powerBox = NSButton(checkboxWithTitle: T("showPower"), target: nil, action: nil)
     let lowBox   = NSButton(checkboxWithTitle: T("lowRange"), target: nil, action: nil)
+    let battBox  = NSButton(checkboxWithTitle: T("battCtl"), target: nil, action: nil)
     var timer: Timer?
 
     private func sectionLabel(_ text: String, y: CGFloat) -> NSTextField {
@@ -799,7 +813,7 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     init(app: AppDelegate) {
         self.app = app
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 388, height: 748),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 388, height: 832),
                           styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
         super.init()
@@ -807,7 +821,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         if #available(macOS 11.0, *) { window.subtitle = "v\(appVersion)" }
         window.isReleasedWhenClosed = false
         window.delegate = self
-        let root = FlippedView(frame: NSRect(x: 0, y: 0, width: 388, height: 748))
+        let root = FlippedView(frame: NSRect(x: 0, y: 0, width: 388, height: 832))
 
         tempBig.font = .monospacedDigitSystemFont(ofSize: 40, weight: .semibold)
         tempBig.frame = NSRect(x: 24, y: 16, width: 260, height: 48)
@@ -836,7 +850,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         let bw: CGFloat = (340 - 16) / 3
         smartPop = NSPopUpButton(frame: NSRect(x: 24, y: 402, width: bw + 14, height: 32), pullsDown: true)
         smartPop.addItem(withTitle: T("smart"))
-        for (code, key) in [("quiet", "pQuiet"), ("balanced", "pBalanced"), ("cool", "pCool")] {
+        for (code, key) in [("quiet", "pQuiet"), ("balanced", "pBalanced"), ("cool", "pCool"), ("eco", "pEco")] {
             smartPop.addItem(withTitle: T(key))
             smartPop.lastItem?.representedObject = code
             smartPop.lastItem?.target = self
@@ -872,23 +886,26 @@ final class PanelController: NSObject, NSWindowDelegate {
         root.addSubview(powerBox)
         root.addSubview(lowBox)
         root.addSubview(lowHint)
+        battBox.frame = NSRect(x: 24, y: 606, width: 340, height: 20)
+        battBox.target = self; battBox.action = #selector(toggleBattCtl)
+        root.addSubview(battBox)
         let unitLabel = NSTextField(labelWithString: "🌡 " + T("tempUnit"))
         unitLabel.font = .systemFont(ofSize: 13)
-        unitLabel.frame = NSRect(x: 24, y: 554, width: 110, height: 20)
+        unitLabel.frame = NSRect(x: 24, y: 638, width: 110, height: 20)
         root.addSubview(unitLabel)
         unitSeg = NSSegmentedControl(labels: [T("unitAuto"), "°C", "°F"],
                                      trackingMode: .selectOne, target: self,
                                      action: #selector(pickUnit(_:)))
-        unitSeg.frame = NSRect(x: 138, y: 550, width: 226, height: 26)
+        unitSeg.frame = NSRect(x: 138, y: 634, width: 226, height: 26)
         unitSeg.selectedSegment = ["auto", "c", "f"].firstIndex(
             of: UserDefaults.standard.string(forKey: tempUnitKey) ?? "auto") ?? 0
         root.addSubview(unitSeg)
 
         let langLabel = NSTextField(labelWithString: "🌐 " + T("language"))
         langLabel.font = .systemFont(ofSize: 13)
-        langLabel.frame = NSRect(x: 24, y: 584, width: 110, height: 20)
+        langLabel.frame = NSRect(x: 24, y: 668, width: 110, height: 20)
         root.addSubview(langLabel)
-        let pop = NSPopUpButton(frame: NSRect(x: 138, y: 580, width: 226, height: 26))
+        let pop = NSPopUpButton(frame: NSRect(x: 138, y: 664, width: 226, height: 26))
         let current = UserDefaults.standard.string(forKey: langOverrideKey)
         for (code, name) in langChoices {
             pop.addItem(withTitle: code == nil ? T("langSystem") : name)
@@ -900,7 +917,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         root.addSubview(pop)
 
         let hint = NSTextField(wrappingLabelWithString: T("hint"))
-        hint.frame = NSRect(x: 24, y: 612, width: 340, height: 44)
+        hint.frame = NSRect(x: 24, y: 696, width: 340, height: 44)
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .tertiaryLabelColor
         root.addSubview(hint)
@@ -909,25 +926,25 @@ final class PanelController: NSObject, NSWindowDelegate {
         mail.isBordered = false
         mail.contentTintColor = .linkColor
         mail.font = .systemFont(ofSize: 11)
-        mail.frame = NSRect(x: 20, y: 662, width: 200, height: 18)
+        mail.frame = NSRect(x: 20, y: 746, width: 200, height: 18)
         let site = NSButton(title: "🌐 tomeageer.com", target: self, action: #selector(openSite))
         site.isBordered = false
         site.contentTintColor = .linkColor
         site.font = .systemFont(ofSize: 11)
-        site.frame = NSRect(x: 228, y: 662, width: 140, height: 18)
+        site.frame = NSRect(x: 228, y: 746, width: 140, height: 18)
         root.addSubview(mail)
         root.addSubview(site)
 
         let ver = NSTextField(labelWithString: "Fanctl v\(appVersion)")
         ver.font = .systemFont(ofSize: 11)
         ver.textColor = .tertiaryLabelColor
-        ver.frame = NSRect(x: 24, y: 688, width: 150, height: 16)
+        ver.frame = NSRect(x: 24, y: 772, width: 150, height: 16)
         root.addSubview(ver)
         let upd = NSButton(title: T("checkUpdate"), target: self, action: #selector(checkUpd))
         upd.isBordered = false
         upd.contentTintColor = .linkColor
         upd.font = .systemFont(ofSize: 11)
-        upd.frame = NSRect(x: 228, y: 686, width: 140, height: 18)
+        upd.frame = NSRect(x: 228, y: 770, width: 140, height: 18)
         root.addSubview(upd)
 
         window.contentView = root
@@ -961,6 +978,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         iconBox.state = AppDelegate.menuIconShown() ? .on : .off
         powerBox.state = AppDelegate.showPowerInBar() ? .on : .off
         lowBox.state = lowRangeOn ? .on : .off
+        battBox.state = battCtlOn ? .on : .off
     }
 
     @objc func modeButton(_ sender: NSButton) {
@@ -971,6 +989,10 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     @objc func toggleLowRange() {
         app?.writeCmd(lowBox.state == .on ? "lowrange on" : "lowrange off")
+    }
+
+    @objc func toggleBattCtl() {
+        app?.writeCmd(battBox.state == .on ? "battery on" : "battery off")
     }
 
     @objc func toggleIcon() {
@@ -1412,7 +1434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         smartItem = NSMenuItem(title: T("smart"), action: nil, keyEquivalent: "")
         let profMenu = NSMenu()
-        for (code, key) in [("quiet", "pQuiet"), ("balanced", "pBalanced"), ("cool", "pCool")] {
+        for (code, key) in [("quiet", "pQuiet"), ("balanced", "pBalanced"), ("cool", "pCool"), ("eco", "pEco")] {
             let m = NSMenuItem(title: T(key), action: #selector(pickProfile(_:)), keyEquivalent: "")
             m.target = self
             m.representedObject = code
@@ -1661,6 +1683,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let stale = Date().timeIntervalSince1970 - ts > 90 || tempOpt == nil
         if let g = (j["ffGain"] as? NSNumber)?.doubleValue, g > 1 { ffGain = g }
         lowRangeOn = (j["lowRange"] as? NSNumber)?.boolValue ?? lowRangeOn
+        battCtlOn = (j["battCtl"] as? NSNumber)?.boolValue ?? battCtlOn
         if let sf = (j["spinFloor"] as? NSNumber)?.doubleValue, sf > 0 { spinFloor = sf }
         if let tm = j["thermal"] as? [String: Any],
            let k0 = (tm["k0"] as? NSNumber)?.doubleValue,

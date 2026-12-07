@@ -333,6 +333,9 @@ func modeName(_ mode: String, rpm: Double, profile: String = "balanced") -> Stri
     }
 }
 
+/// 这些模式下守护进程每拍都读取实际转速，act 缺失意味着风扇停转
+func fanReadsLive(_ mode: String) -> Bool { ["manual", "auto", "custom", "paused"].contains(mode) }
+
 extension NSMenuItem {
     /// 仅在文本真正变化时赋值：菜单项标脏会导致 macOS 重算整块毛玻璃背景
     func setTitleIfChanged(_ s: String) { if title != s { title = s } }
@@ -1053,8 +1056,8 @@ final class PanelController: NSObject, NSWindowDelegate {
         let tempOpt  = (j["temp"]  as? NSNumber)?.doubleValue
         let powerOpt = (j["power"] as? NSNumber)?.doubleValue
         let rpm   = (j["rpm"]   as? NSNumber)?.doubleValue ?? 0
-        let act   = (j["act"]   as? NSNumber)?.doubleValue ?? rpm
         let mode  = j["mode"] as? String ?? "?"
+        let act   = (j["act"]   as? NSNumber)?.doubleValue ?? (fanReadsLive(mode) ? 0 : rpm)
         tempBig.setStringIfChanged(tempOpt.map { tFmt($0) } ?? T("noData"))
         let profNow = j["profile"] as? String ?? "balanced"
         let chargeSfx = (j["chargeW"] as? NSNumber).map { String(format: " ⚡%.0f W", $0.doubleValue) } ?? ""
@@ -1065,10 +1068,10 @@ final class PanelController: NSObject, NSWindowDelegate {
             item.state = ((item.representedObject as? String) == profNow) ? .on : .off
         }
         if !speed.dragging {
-            speed.actual = act > 0 ? act : fanMin
+            speed.actual = act
             speed.setpoint = (mode == "custom") ? rpm : nil
             speed.needsDisplay = true
-            speedLabel.setStringIfChanged((j["act"] as? NSNumber).map { "\($0.intValue) RPM" } ?? T("noData"))
+            speedLabel.setStringIfChanged(fanReadsLive(mode) || j["act"] != nil ? "\(Int(act)) RPM" : T("noData"))
         }
     }
 }
@@ -1686,10 +1689,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let tempOpt  = (j["temp"]  as? NSNumber)?.doubleValue     // 电池模式为 null
         let powerOpt = (j["power"] as? NSNumber)?.doubleValue
         let rpm   = (j["rpm"]   as? NSNumber)?.doubleValue ?? 0
-        let actOpt = (j["act"]  as? NSNumber)?.doubleValue
+        let mode  = j["mode"] as? String ?? "?"
+        // 守护进程把读到的 0 转（停转）报为 null；能读转速的模式下 null 就是 0，不是"无数据"
+        let actOpt = (j["act"]  as? NSNumber)?.doubleValue ?? (fanReadsLive(mode) ? 0 : nil)
         let act   = actOpt ?? 0
         let ts    = (j["ts"]    as? NSNumber)?.doubleValue ?? 0
-        let mode  = j["mode"] as? String ?? "?"
         let stale = Date().timeIntervalSince1970 - ts > 90 || tempOpt == nil
         if let g = (j["ffGain"] as? NSNumber)?.doubleValue, g > 1 { ffGain = g }
         lowRangeOn = (j["lowRange"] as? NSNumber)?.boolValue ?? lowRangeOn
@@ -1725,7 +1729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for (code, m) in profileItems { m.state = (code == profNow) ? .on : .off }
 
         if !speedControl.dragging {
-            speedControl.actual = act > 0 ? act : fanMin
+            speedControl.actual = act
             speedControl.setpoint = (mode == "custom") ? rpm : nil
             speedControl.isEnabled = (mode != "battery")
             speedControl.needsDisplay = true

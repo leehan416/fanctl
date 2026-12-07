@@ -14,7 +14,7 @@ class Stop(Exception):
 
 def ioreg(power_in, amp, volt=12000):
     return '"Amperage" = %d\n"Voltage" = %d\n"X" = {"SystemPowerIn"=%d}' % (
-        amp % (1 << 64), volt, power_in)
+        amp % (1 << 64), volt, power_in % (1 << 64))
 
 
 class BatteryTests(unittest.TestCase):
@@ -78,6 +78,7 @@ class BatteryTests(unittest.TestCase):
         self.assertEqual(p(ioreg(0, 0))[0], 0.0)
         self.assertEqual(p(ioreg(5, -1000)), (12.005, 0.0))   # snapshot taken while plugging in
         self.assertEqual(p(ioreg(30000, -1000)), (42.0, 0.0)) # adapter too weak, battery assists
+        self.assertEqual(p(ioreg(-5, -1000)), (12.0, 0.0))    # small negative input, printed as 2^64-5
 
     def test_default_still_yields_on_battery(self):
         self.assertEqual(self.loop([(False, None), (False, None)]), [])

@@ -292,17 +292,19 @@ CHARGE_HEAT_FRACTION = 0.1   # 充电功率中最终留在机内变成热的比�
 
 def parse_battery_power(out):
     """解析 ioreg AppleSmartBattery 文本 → (整机输入功率 W, 充电功率 W)。
-    Amperage 为有符号毫安（放电时以 64 位补码打印成大整数）。
+    Amperage 与 SystemPowerIn 均为有符号数，负值以 64 位补码打印成大整数
+    （电池供电时 SystemPowerIn 会出现几毫瓦的负值，不解码就成了 1.8e16 W）。
     放电时整机功耗 = 适配器输入 + 放电功率（纯电池供电时前者为 0）。"""
+    def signed(v):
+        v = int(v)
+        return v - (1 << 64) if v >= 1 << 63 else v
     m = re.search(r'"SystemPowerIn"\s*=\s*(\d+)', out)
-    sys_in = int(m.group(1)) / 1000.0 if m else None
+    sys_in = max(0, signed(m.group(1))) / 1000.0 if m else None
     ma = re.search(r'"Amperage"\s*=\s*(\d+)', out)
     mv = re.search(r'"Voltage"\s*=\s*(\d+)', out)
     charge = 0.0
     if ma and mv:
-        amp = int(ma.group(1))
-        if amp >= 1 << 63:
-            amp -= 1 << 64
+        amp = signed(ma.group(1))
         if amp > 50:                     # >50mA 才算在充电（滤噪声）
             charge = amp * int(mv.group(1)) / 1e6
         elif amp < 0:

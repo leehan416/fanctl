@@ -71,7 +71,7 @@ make
 sudo ./install.sh
 ```
 
-Uninstall from the menu (**Uninstall Fanctl…**) or `sudo ./uninstall.sh` — fans are handed back to macOS before anything is removed.
+Uninstall with `sudo ./uninstall.sh` — fans are handed back to macOS before anything is removed.
 
 </details>
 

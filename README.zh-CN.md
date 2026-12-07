@@ -70,7 +70,7 @@ make
 sudo ./install.sh
 ```
 
-卸载走菜单（**卸载 Fanctl…**）或 `sudo ./uninstall.sh` — 删除任何东西之前都会先把风扇交还给 macOS。
+卸载用 `sudo ./uninstall.sh` — 删除任何东西之前都会先把风扇交还给 macOS。
 
 </details>
 

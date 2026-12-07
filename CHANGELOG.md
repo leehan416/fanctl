@@ -17,6 +17,7 @@ available as a git tag.
 - `make install` now restarts a running menu bar app, so the new version actually shows up.
 - Fixed fans spinning near maximum on battery when power control was on: a slightly negative `SystemPowerIn` was read as a huge number.
 - A stopped fan now shows 0 RPM on the speed slider instead of the vendor minimum.
+- Menu bar app cleanup: removed the donate window, feedback and author links, and the language, service-install and uninstall menu items (language stays in the control panel; uninstall with `sudo ./uninstall.sh`). Removed emoji from menus and labels. Update checks now use this fork's releases.
 
 **中文**
 - **可选：用电池时继续调速**：`fanctl battery on` 或控制面板勾选（默认关闭）。拔电切到新增的省电档，插回恢复原性格。电池下 `SystemPowerIn` 为 0，功耗改取电池放电功率。
@@ -25,6 +26,7 @@ available as a git tag.
 - `make install` 会重启正在运行的菜单栏程序，新版立即生效。
 - 修复电池调速时风扇接近满速：`SystemPowerIn` 的微小负值被读成巨大数值。
 - 风扇停转时转速滑条显示 0 RPM，而不是厂商最低转速。
+- 菜单栏程序精简：移除赞赏窗口、反馈与作者链接，以及菜单中的语言、安装服务、卸载项（语言仍在控制面板；卸载用 `sudo ./uninstall.sh`）。菜单与标签去掉表情符号。检查更新改为本 fork 的 Releases。
 
 ## 2.7.1 — M5 Max fan control · M5 Max 控扇适配
 

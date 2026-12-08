@@ -966,7 +966,8 @@ def control_tick(temp, sys_w=None):
     if not smc_ok():                     # 退避期：不写 SMC，但温度监控照常
         state["act"] = 0
         state["power"] = read_power_watts() or 0.0
-        write_status("degraded")
+        # 唤醒礼让也借用 smc_until 计时，但那不是故障（smc_fails 已清零）
+        write_status("degraded" if state.get("smc_fails") else "waking")
         return
     watts = read_power_watts()           # 同时刷新充电功率；macmon 不可用时的回退
     state["io_w"], state["sys_w_raw"] = watts, sys_w     # TEMP(trace): 数据确认后删除

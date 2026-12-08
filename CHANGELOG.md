@@ -19,6 +19,7 @@ available as a git tag.
 - A stopped fan now shows 0 RPM on the speed slider instead of the vendor minimum.
 - Menu bar app cleanup: removed the donate window, feedback and author links, and the language, service-install and uninstall menu items (language stays in the control panel; uninstall with `sudo ./uninstall.sh`). Removed emoji from menus and labels. Update checks now use this fork's releases.
 - The fan speed readout no longer freezes when the menu closes in the middle of a slider drag.
+- After waking from sleep, the status shows "Resuming after wake" instead of an error while macOS briefly holds the fans.
 - **Higher target temperatures**: Cool 65 °C, Balanced 75 °C, Quiet 80 °C, Power Saver 85 °C (CPU core average). The old 48–58 °C targets were out of reach under sustained load even at maximum fan speed, so the fan sat near maximum. M3 keeps full clocks at 100 °C, and the palm rest stays cool well above these targets. Quiet is capped near 4000 RPM and Power Saver near 4500 RPM. In low-speed mode the fan stops 5 °C below target and restarts at target.
 - **Model predictive control**: power now comes from macmon every tick instead of the adapter reading, which refreshes about once a minute. A two-layer (chip + heatsink) thermal model is fitted online, with internal-display backlight power subtracted (zero with the lid closed). Once its predictions clearly beat "no change", each profile's fan speed is chosen by minimizing that profile's cost (temperature, fan speed, speed changes, or fan power). Until then the PI loop runs as before.
 
@@ -31,6 +32,7 @@ available as a git tag.
 - 风扇停转时转速滑条显示 0 RPM，而不是厂商最低转速。
 - 菜单栏程序精简：移除赞赏窗口、反馈与作者链接，以及菜单中的语言、安装服务、卸载项（语言仍在控制面板；卸载用 `sudo ./uninstall.sh`）。菜单与标签去掉表情符号。检查更新改为本 fork 的 Releases。
 - 拖动转速滑块途中菜单关闭时，转速显示不再停止刷新。
+- 睡眠唤醒后系统短暂接管风扇期间，状态显示"唤醒后恢复中"而不是错误。
 - **提高目标温度**：凉爽 65 °C、均衡 75 °C、安静 80 °C、省电 85 °C（CPU 核心平均温度）。原 48–58 °C 在持续负载下满转也达不到，风扇长期接近满转。M3 在 100 °C 仍保持全频，远高于这些目标时掌托也不烫。安静档上限约 4000 转，省电档约 4500 转。低转区在目标 −5 °C 以下停转，回到目标再起转。
 - **模型预测控制**：功耗改为每拍读取 macmon，不再用约一分钟才更新一次的适配器读数。在线拟合芯片 + 散热片两层热模型，并扣除内屏背光功耗（合盖为 0）。模型预测明显优于"温度不变"后，各性格按自己的代价（温度、转速、转速变化或风扇功耗）选转速；此前仍用原 PI。
 

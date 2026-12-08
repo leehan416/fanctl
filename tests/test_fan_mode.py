@@ -48,7 +48,6 @@ class FanModeTests(unittest.TestCase):
         f.save_model = lambda *args, **kwargs: None
         f.handle_command = lambda: None
         f.read_power_watts = lambda: 8.0
-        f.read_backlight_ma = lambda: 0.0
         f.time = SimpleNamespace(time=lambda: 1000.0)
         self.assertTrue(f.probe_fans())
         f.state.update(

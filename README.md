@@ -84,7 +84,7 @@ temperature ──PI (anti-windup)─┘        ↑
         └── steady-state learning updates the feedforward gain (persisted)
 ```
 
-Once the daemon's own thermal model predicts temperature clearly better than "no change", it switches to **model predictive control**: every tick it simulates the next minute for each candidate fan speed and picks the one with the lowest cost. Each profile weighs the cost differently: Quiet penalizes fan speed and speed changes, Cool penalizes temperature above target, and Power Saver penalizes fan power. The model has a chip layer and a heatsink layer. It is fitted online from the last ~2 hours using live power from macmon. Internal-display backlight power is subtracted because that heat leaves through the lid; with the lid closed it is zero. Until the model passes that check, the PI + feedforward loop above runs.
+Once the daemon's own thermal model predicts temperature clearly better than "no change", it switches to **model predictive control**: every tick it simulates the next minute for each candidate fan speed and picks the one with the lowest cost. Each profile weighs the cost differently: Quiet penalizes fan speed and speed changes, Cool penalizes temperature above target, and Power Saver penalizes fan power. The model has a chip layer and a heatsink layer. It is fitted online from the last ~2 hours using live power from macmon. Until the model passes that check, the PI + feedforward loop above runs.
 
 Three small programs, each doing one job:
 

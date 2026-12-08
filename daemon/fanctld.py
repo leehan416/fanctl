@@ -48,7 +48,7 @@ PMSET = "/usr/bin/pmset"
 HIST_KEEP = 2400            # 修剪后保留的样本数（约 2 小时 @3s）
 HIST_TRIM_AT = 4800
 # TEMP(trace): 模型预测控制调参用的分析记录。收集到足够数据、确认权重与背光/充电/合盖行为后删除
-#              （连同 append_trace、read_clamshell 及其调用点，搜索 "TEMP(trace)"）。
+#              （连同 append_trace 及其调用点，搜索 "TEMP(trace)"）。
 TRACE_DIR = RUNDIR + "/trace"
 TRACE_DAYS = 7
 FAN_MIN_DEFAULT = 2000.0    # 探测失败时的保守回退值
@@ -362,14 +362,15 @@ def on_ac_power():
 # 芯片温度跟着功耗秒级跳变，散热片才是慢变量，所以分两层：
 #     芯片   T  = Ts + rj·P                         rj: 芯片→散热片热阻 [°C/W]
 #     散热片 cap·dTs/dt = P − (k0 + k1·r)·(Ts − tamb)   r = 转速/1000
-#     P = macmon sys_power − kb·背光电流(mA)          屏幕的电在屏幕里散掉，不进散热片
-# 合盖（clamshell）时内屏背光电流为 0，扣除项自动归零。
+#     P = macmon sys_power（中位数滤波）
+# 屏幕等不进散热片的功耗在亮度大致不变时是常数偏置，由 tamb 吸收。
+# （AppleARMBacklight 的亮度/电流读数在 M3 上是静态值，合盖、调亮度都不变，无法用来扣除。）
 # 参数在线拟合：最近约 2 小时样本上最小化 PM_H 步（30 秒）开环预测误差。
 # 只有预测明显好于"温度不变"基线时才信任模型、启用模型预测控制，否则沿用 PI。
 
-PM_KEYS = ("rj", "cap", "k0", "k1", "tamb", "kb")
-PM_LO = dict(rj=0.0, cap=30.0, k0=0.02, k1=0.0, tamb=10.0, kb=0.0)
-PM_HI = dict(rj=2.0, cap=2000.0, k0=2.0, k1=1.0, tamb=45.0, kb=1.5)
+PM_KEYS = ("rj", "cap", "k0", "k1", "tamb")
+PM_LO = dict(rj=0.0, cap=30.0, k0=0.02, k1=0.0, tamb=10.0)
+PM_HI = dict(rj=2.0, cap=2000.0, k0=2.0, k1=1.0, tamb=45.0)
 PM_BUF = 2400             # 拟合窗口（样本数，约 2 小时 @3s）
 PM_MIN = 200              # 至少这么多样本才拟合（约 10 分钟）
 PM_REFIT = 200            # 每 N 个新样本重拟一次
@@ -380,8 +381,6 @@ PM_TRUST = 0.8            # 模型误差 < 基线误差 × 此值 才启用模�
 PM_TRUST_N = 150          # 且风扇转过的预测窗口至少这么多（约 30 分钟），几十个窗口偶然达标不算
 PM_OBS = 0.3              # 观测器校正增益：用实测芯片温度修正散热片温度估计
 PM_W_MAX = 300.0          # 高于此值的 sys_power 视为读数故障（实测出现过 5516 W）
-BACKLIGHT_EVERY = 10      # 每 N 拍读一次背光电流
-PM_KB_SPAN = 1.0          # 窗口内背光电流变化至少这么多 mA 才拟合背光系数
 
 
 def machine_id():
@@ -424,16 +423,12 @@ def machine_prior():
 
 def pm_default():
     cap, k0, k1 = machine_prior()
-    return dict(rj=0.6, cap=cap * 100.0, k0=k0, k1=k1, tamb=30.0, kb=0.4)
+    return dict(rj=0.6, cap=cap * 100.0, k0=k0, k1=k1, tamb=30.0)
 
 
 def pm_init():
     return {"par": pm_default(), "buf": [], "since_fit": 0, "trusted": False,
             "rmse": None, "base": None, "ts": None}
-
-
-def pm_heat(w, backlight_ma, par):
-    return max(0.0, w - par["kb"] * backlight_ma)
 
 
 def pm_step(ts, heat, r, dt, par):
@@ -448,7 +443,7 @@ def pm_step(ts, heat, r, dt, par):
 
 def pm_errors(buf, par, horizon=PM_H, stride=PM_STRIDE, spinning=False):
     """返回 (模型预测均方误差, "温度不变"基线均方误差, 窗口数)。
-    buf 元素: (dt, 芯片温度, 功耗W, 转速/1000, 背光mA)。spinning: 只算风扇转过的窗口。"""
+    buf 元素: (dt, 芯片温度, 功耗W, 转速/1000)。spinning: 只算风扇转过的窗口。"""
     se = sb = 0.0
     n = 0
     for k in range(0, len(buf) - horizon, stride):
@@ -456,12 +451,11 @@ def pm_errors(buf, par, horizon=PM_H, stride=PM_STRIDE, spinning=False):
             continue
         if spinning and not any(buf[j][3] > 0 for j in range(k, k + horizon + 1)):
             continue
-        heat0 = pm_heat(buf[k][2], buf[k][4], par)
-        ts = buf[k][1] - par["rj"] * heat0
+        ts = buf[k][1] - par["rj"] * buf[k][2]
         for j in range(k, k + horizon):
-            ts = pm_step(ts, pm_heat(buf[j][2], buf[j][4], par), buf[j][3], buf[j + 1][0], par)
+            ts = pm_step(ts, buf[j][2], buf[j][3], buf[j + 1][0], par)
         tk = buf[k + horizon]
-        pred = ts + par["rj"] * pm_heat(tk[2], tk[4], par)
+        pred = ts + par["rj"] * tk[2]
         se += (pred - tk[1]) ** 2
         sb += (buf[k][1] - tk[1]) ** 2
         n += 1
@@ -507,22 +501,15 @@ def pm_fit():
     buf = pm["buf"]
     if len(buf) < PM_MIN:
         return
-    # 亮度没变过时背光系数不可辨识：它只会当成常数偏置漂到边界，此时钉回默认值不拟
-    bls = [s[4] for s in buf]
-    keys = [k for k in PM_KEYS if k != "kb" or max(bls) - min(bls) >= PM_KB_SPAN]
-    fixed = dict(pm["par"])
-    if "kb" not in keys:
-        fixed["kb"] = pm_default()["kb"]
-    to_x = lambda par: [(par[k] - PM_LO[k]) / (PM_HI[k] - PM_LO[k]) for k in keys]
-    to_par = lambda x: dict(fixed, **{k: PM_LO[k] + x[i] * (PM_HI[k] - PM_LO[k])
-                                      for i, k in enumerate(keys)})
+    to_x = lambda par: [(par[k] - PM_LO[k]) / (PM_HI[k] - PM_LO[k]) for k in PM_KEYS]
+    to_par = lambda x: {k: PM_LO[k] + x[i] * (PM_HI[k] - PM_LO[k]) for i, k in enumerate(PM_KEYS)}
     prior = to_x(pm_default())
 
     def cost(x):
         mse, _, n = pm_errors(buf, to_par(x))
         if not n:
             return 1e9
-        # 弱先验：数据说不清的方向（如背光系数在亮度不变时）停在先验附近
+        # 弱先验：数据说不清的方向停在先验附近
         return mse + 0.05 * sum((a - b) ** 2 for a, b in zip(x, prior))
 
     # 同时从当前值和先验出发：只从当前值出发时，一段无激励数据（整夜停转待机）会把参数推到边界，
@@ -552,10 +539,9 @@ def pm_observe(temp, w, rpm, dt):
     pm = state["pm"]
     par = pm["par"]
     r = rpm / 1000.0
-    bl = state.get("backlight_ma", 0.0)
-    pm["buf"].append((dt, temp, w, r, bl))
+    pm["buf"].append((dt, temp, w, r))
     del pm["buf"][:-PM_BUF]
-    heat = pm_heat(w, bl, par)
+    heat = w
     if pm["ts"] is None or dt > PM_GAP:
         pm["ts"] = temp - par["rj"] * heat
     else:
@@ -573,7 +559,7 @@ def pm_dissipation(temp, rpm, w):
     if not pm["trusted"] or not temp:
         return None
     par = pm["par"]
-    ts = temp - par["rj"] * pm_heat(w, state.get("backlight_ma", 0.0), par)
+    ts = temp - par["rj"] * w
     return max(0.0, (par["k0"] + par["k1"] * rpm / 1000.0) * (ts - par["tamb"]))
 
 
@@ -583,7 +569,7 @@ def mpc_rpm(p, w, floor, ceil, dt):
     pm = state["pm"]
     par = pm["par"]
     m = p["mpc"]
-    heat = pm_heat(w, state.get("backlight_ma", 0.0), par)
+    heat = w
     sf = spin_floor()
     # 变化惩罚按「可调区间」内的变化计：0 与起转门限之间是硬跳变（停/起转），
     # 不是可以平滑的变速。若按全量计，停转要付 (门限)² 的代价，冷机时风扇会永远卡在门限上。
@@ -606,17 +592,6 @@ def mpc_rpm(p, w, floor, ceil, dt):
         if best is None or cost < best[0]:
             best = (cost, u)
     return best[1]
-
-
-def read_backlight_ma():
-    """内屏背光电流（mA）。合盖/熄屏时为 0；读不到按 0 处理（不扣）。"""
-    try:
-        out = subprocess.run([IOREG, "-r", "-c", "AppleARMBacklight"],
-                             capture_output=True, text=True, timeout=5).stdout
-        m = re.search(r'"BrightnessMicroAmps"\s*=\s*\{[^}]*"value"\s*=\s*(\d+)', out)
-        return int(m.group(1)) / 1000.0 if m else 0.0
-    except Exception:
-        return 0.0
 
 
 def spin_floor():
@@ -837,7 +812,6 @@ def append_trace(mode):
             "sys_w": state.get("sys_w_raw"),                   # macmon 原始值（含故障值）
             "io_w": state.get("io_w"),                         # ioreg 适配器读数
             "charge_w": round(state.get("charge_w", 0.0), 2),
-            "bl_ma": state.get("backlight_ma"), "lid": state.get("clamshell"),
             "act": state["act"], "cmd": round(state["rpm"]), "manual": state["manual"],
             "batt": state["on_batt"], "in_low": state["in_low"],
             "ts_hat": round(pm["ts"], 2) if pm["ts"] is not None else None,
@@ -847,17 +821,6 @@ def append_trace(mode):
 
 
 # TEMP(trace): 数据确认后删除
-def read_clamshell():
-    """合盖状态（True=合上）；读不到返回 None。用于核对合盖时背光电流是否为 0。"""
-    try:
-        out = subprocess.run([IOREG, "-r", "-k", "AppleClamshellState", "-d", "1"],
-                             capture_output=True, text=True, timeout=5).stdout
-        m = re.search(r'"AppleClamshellState"\s*=\s*(Yes|No)', out)
-        return (m.group(1) == "Yes") if m else None
-    except Exception:
-        return None
-
-
 def read_command():
     """消费命令文件。目录权限限定为 root:admin 0770；动词仍走严格白名单。
     合法: pause | resume | max | set <rpm> | profile <name> | target <c> | resetmodel
@@ -981,9 +944,6 @@ def control_tick(temp, sys_w=None):
     state["power"] = watts or 0.0
     act = read_fan_field("F0Ac")
     state["act"] = int(act) if act else 0
-    if state["ticks"] % BACKLIGHT_EVERY == 1:
-        state["backlight_ma"] = read_backlight_ma()
-        state["clamshell"] = read_clamshell()            # TEMP(trace): 数据确认后删除
     if watts:
         pm_observe(temp, watts, state["act"], gap)
 

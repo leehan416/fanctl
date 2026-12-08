@@ -7,7 +7,7 @@ f = importlib.util.module_from_spec(spec); sys.modules["fanctld"] = f
 spec.loader.exec_module(f)
 f.log = lambda message: None
 
-TRUE = dict(rj=0.6, cap=150.0, k0=0.12, k1=0.20, tamb=28.0, kb=0.5)
+TRUE = dict(rj=0.6, cap=150.0, k0=0.12, k1=0.20, tamb=28.0)
 DT = 3.0
 
 ok = True
@@ -17,18 +17,15 @@ def check(name, cond, detail=""):
     ok = ok and cond
 
 
-def plant(ts, w, bl, rpm):
+def plant(ts, w, rpm):
     """真值被控对象：返回 (新散热片温度, 实测芯片温度含噪声)。"""
-    heat = max(0.0, w - TRUE["kb"] * bl)
-    ts = f.pm_step(ts, heat, rpm / 1000.0, DT, TRUE)
-    return ts, ts + TRUE["rj"] * heat + random.gauss(0, 1.0)
+    ts = f.pm_step(ts, w, rpm / 1000.0, DT, TRUE)
+    return ts, ts + TRUE["rj"] * w + random.gauss(0, 1.0)
 
 
 def load(i):
-    """功耗剖面：轻载/重载交替，外加亮度变化（只改整机功耗，不改芯片发热）。"""
-    w = 10.0 if (i // 150) % 2 == 0 else 32.0
-    bl = 3.0 if (i // 400) % 2 == 0 else 12.0
-    return w + TRUE["kb"] * bl, bl
+    """功耗剖面：轻载/重载交替，叠加一个较慢的小台阶，让拟合看到更多功率水平。"""
+    return (10.0 if (i // 150) % 2 == 0 else 32.0) + (1.5 if (i // 400) % 2 == 0 else 6.0)
 
 
 def fresh(profile):
@@ -37,7 +34,7 @@ def fresh(profile):
                    integ=0.0, trend=0.0, last_temp=50.0, temp=50.0, cool=0, ticks=0,
                    low_range=False, in_low=False, t_slow=None, w_ff=10.0, w_slow=10.0,
                    gains={}, pm=f.pm_init(), override=None, temps=[], smc_fails=0,
-                   smc_until=0, backlight_ma=0.0, start_req=0)
+                   smc_until=0, start_req=0)
     f.state.pop("last_tick", None)
 
 
@@ -48,9 +45,9 @@ ts, rpm = 50.0, 3000.0
 for i in range(1200):
     if i % 40 == 0:
         rpm = random.choice([0.0, 1500.0, 2500.0, 3500.0, 4500.0, 6000.0])
-    w, bl = load(i + random.randint(0, 80))
-    ts, temp = plant(ts, w, bl, rpm)
-    f.state["pm"]["buf"].append((DT, temp, w, rpm / 1000.0, bl))
+    w = load(i + random.randint(0, 80))
+    ts, temp = plant(ts, w, rpm)
+    f.state["pm"]["buf"].append((DT, temp, w, rpm / 1000.0))
 t0 = time.time()
 f.pm_fit()
 fit_s = time.time() - t0
@@ -58,7 +55,6 @@ pm = f.state["pm"]
 par = pm["par"]
 check("fit is trusted", pm["trusted"], "rmse=%.2f base=%.2f" % (pm["rmse"], pm["base"]))
 check("fit finishes in time", fit_s < 15.0, "%.1fs" % fit_s)
-check("backlight coefficient recovered", abs(par["kb"] - TRUE["kb"]) < 0.2, "kb=%.2f" % par["kb"])
 # k0 与 tamb 在噪声下可以互相抵偿（拆分不唯一），检查控制真正用到的量：稳态芯片温度
 def steady(pr, heat, r):
     return pr["tamb"] + heat / (pr["k0"] + pr["k1"] * r) + pr["rj"] * heat
@@ -76,7 +72,6 @@ f.write_status = lambda m: None
 f.handle_command = lambda: None
 f.save_model = lambda *a, **k: None
 f.smc_manual_mode = lambda: True
-f.read_backlight_ma = lambda: f.state["backlight_ma"]
 f.pm_fit = lambda: None                   # 闭环段固定参数，分别跑可信/不可信两种
 
 
@@ -90,14 +85,13 @@ def closed_loop(profile, use_mpc, n=1200):
     f.time.time = lambda: clock[0]
     temps, rpms = [], []
     for i in range(n):
-        w, bl = load(i)
-        f.state["backlight_ma"] = bl
+        w = load(i)
         f.read_power_watts = lambda: None
         f.read_fan_field = lambda k: f.state["rpm"] if k == "F0Ac" else 1.0
-        ts, temp = plant(ts, w, bl, f.state["rpm"])
+        ts, temp = plant(ts, w, f.state["rpm"])
         clock[0] += DT
         f.control_tick(temp, w)
-        temps.append(ts + TRUE["rj"] * max(0.0, w - TRUE["kb"] * bl))
+        temps.append(ts + TRUE["rj"] * w)
         rpms.append(f.state["rpm"])
     tgt = f.PROFILES[profile]["target"]
     over = sum(max(0.0, t - tgt) for t in temps) / n

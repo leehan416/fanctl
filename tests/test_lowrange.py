@@ -6,7 +6,6 @@ spec = importlib.util.spec_from_file_location(
 f = importlib.util.module_from_spec(spec); sys.modules["fanctld"] = f
 spec.loader.exec_module(f)
 f.log = lambda message: None
-f.read_backlight_ma = lambda: 0.0
 f.pm_fit = lambda: None              # 此处验证 PI 路径；模型预测控制见 test_mpc.py
 
 TGT = f.PROFILES["balanced"]["target"]

@@ -104,7 +104,8 @@ LOCK_ESCALATE = 600.0       # 持续这么久仍拿不到控制权，才升级�
 # 目标温度是 CPU 核心平均温度（macmon cpu_temp_avg），不是最热点：
 #   M3 实测满载 100°C 仍保持全频，掌托此时也只有约 33°C，压到 50 多度只换来噪音。
 #   cap_frac 按本机量程（2317–6800）折算：quiet≈4000 rpm（约 34 dBA，与系统自身高温时的转速相当），
-#   eco≈4500 rpm（约 37 dBA）。待用户数据积累后再按实测调整。
+#   eco≈4500 rpm（约 37 dBA），balanced≈5000 rpm：风扇散热导随转速递减收益，
+#   满转比 5000 转在持续高负载下也只多压几度，换来的是明显更大的噪音。待用户数据积累后再按实测调整。
 # mpc: 模型预测控制的代价权重。wt 温度超目标，wu 转速（pu 次方：2≈噪音，3≈风扇功耗），
 #      wd 转速变化。静音档重 wu/wd，冷却档重 wt，省电档按风扇功耗（三次方）计。
 PROFILES = {
@@ -114,7 +115,7 @@ PROFILES = {
                      down=100.0, spike=25.0, ff_scale=0.70, cap_frac=0.375, ff_margin=10.0,
                      mpc=dict(wt=4.0, wu=0.6, pu=2, wd=1.5)),
     "balanced": dict(target=75.0, kp=70.0,  ki=6.0, kd=300.0, up=(150.0, 300.0, 500.0),
-                     down=120.0, spike=45.0, ff_scale=1.00, cap_frac=1.00, ff_margin=8.0,
+                     down=120.0, spike=45.0, ff_scale=1.00, cap_frac=0.60, ff_margin=8.0,
                      mpc=dict(wt=6.0, wu=0.3, pu=2, wd=0.8)),
     "cool":     dict(target=65.0, kp=130.0, ki=8.0, kd=450.0, up=(300.0, 500.0, 800.0),
                      down=150.0, spike=60.0, ff_scale=1.25, cap_frac=1.00, ff_margin=5.0,

@@ -6,16 +6,20 @@ spec = importlib.util.spec_from_file_location(
 f = importlib.util.module_from_spec(spec); sys.modules["fanctld"] = f
 spec.loader.exec_module(f)
 f.log = lambda message: None
+f.read_backlight_ma = lambda: 0.0
+f.pm_fit = lambda: None              # 此处验证 PI 路径；模型预测控制见 test_mpc.py
 
-K0, K1, TAMB, CAP, HEAT = 0.30, 0.13, 25.0, 180.0, 0.6
+TGT = f.PROFILES["balanced"]["target"]
+SHIFT = TGT - 55.0                 # 场景按目标 55°C 设计；整体平移温度，相对关系不变
+K0, K1, TAMB, CAP, HEAT = 0.30, 0.13, 25.0 + SHIFT, 180.0, 0.6
 
-def run(watts_seq, low_range, t0=45.0, noise=lambda i: 0.0):
+def run(watts_seq, low_range, t0=45.0 + SHIFT, noise=lambda i: 0.0):
     st = f.state
     st.update(machine="Mac16,8", fans=2, fan_min=2317.0, fan_max=7826.0,
               profile="balanced", manual=True, rpm=2317.0, written=2317.0,
               integ=0.0, trend=0.0, last_temp=t0, temp=t0, cool=0, ticks=0,
               low_range=low_range, in_low=False, t_slow=None, w_ff=watts_seq[0], w_slow=watts_seq[0],
-              gains={}, tm=f.tm_init(), override=None, temps=[], smc_fails=0, smc_until=0)
+              gains={}, pm=f.pm_init(), override=None, temps=[], smc_fails=0, smc_until=0)
     f.write_rpm = lambda r: (st.__setitem__("written", r), st.__setitem__("manual", True), True)[-1]
     f.read_fan_field = lambda k: st["rpm"] if k == "F0Ac" else 1.0
     f.write_status = lambda m: None
@@ -56,17 +60,17 @@ tr2 = run([8.0] * 400, low_range=True)
 tail2 = tr2[-60:]
 check("出现 0 转（完全停转）", any(r == 0 for r, _, _ in tail2),
       "末端 %d rpm，温度 %.1f°C" % (tail2[-1][0], tail2[-1][1]))
-check("停转后温度仍低于目标", max(t for _, t, _ in tail2) < 55, "峰值 %.1f°C" % max(t for _, t, _ in tail2))
+check("停转后温度仍低于目标", max(t for _, t, _ in tail2) < TGT, "峰值 %.1f°C" % max(t for _, t, _ in tail2))
 viol = [(r, t) for r, t, _ in tail + tail2 if not (r == 0 or r >= sf - 1)]
 check("从不停留在死区内", not viol, "死区 0~%d，违规样本 %s" % (sf, viol[:5]))
-check("温度仍受控（未失控上升）", max(t for _, t, _ in tail) < 60, "峰值 %.1f°C" % max(t for _, t, _ in tail))
+check("温度仍受控（未失控上升）", max(t for _, t, _ in tail) < TGT + 5, "峰值 %.1f°C" % max(t for _, t, _ in tail))
 
 print("3) 负载突增 15W→70W · 低转区应立即退出")
 tr = run([15.0] * 150 + [70.0] * 200, low_range=True)
 after = tr[150:200]
 check("30 拍内退出低转区", any(not lo for _, _, lo in after[:10]), "")
 check("转速回到标称最低以上", max(r for r, _, _ in tr[170:]) > 2317, "峰值 %d rpm" % max(r for r, _, _ in tr[170:]))
-check("温度未失控", max(t for _, t, _ in tr) < 75, "峰值 %.1f°C" % max(t for _, t, _ in tr))
+check("温度未失控", max(t for _, t, _ in tr) < TGT + 20, "峰值 %.1f°C" % max(t for _, t, _ in tr))
 
 print("4) 迟滞：温度在阈值附近摆动不应频繁进出")
 tr = run([26.0] * 400, low_range=True)

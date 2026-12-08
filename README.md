@@ -8,7 +8,7 @@
 
 Your MacBook feels warm all day because Apple tunes the fans for silence —<br>
 they barely spin until the chip nears **90 °C**. Fanctl hands the thermal target back to you:<br>
-pick **48 / 55 / 58 °C**, and a learning controller holds it. Quietly.
+pick **65 / 75 / 80 / 85 °C**, and a learning controller holds it. Quietly.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/TomEageer/fanctl?color=brightgreen&label=release)](https://github.com/TomEageer/fanctl/releases/latest)
@@ -58,7 +58,7 @@ Power steps up → fans respond in **6 s** (before the die warms) → temperatur
 1. **[Download Fanctl.zip](https://github.com/TomEageer/fanctl/releases/latest/download/Fanctl.zip)** and unzip
 2. Drag `Fanctl.app` into **Applications**, then **right-click → Open** (ad-hoc signed)
 3. Click **Install** when prompted — one admin password sets up the background service, it runs at boot from then on
-4. Pick a profile: **Quiet** (58 °C, hard RPM ceiling), **Balanced** (55 °C), **Cool** (48 °C), or **Power Saver** (65 °C)
+4. Pick a profile: **Quiet** (80 °C, hard RPM ceiling), **Balanced** (75 °C), **Cool** (65 °C), or **Power Saver** (85 °C, RPM ceiling). Targets are the CPU core average; Apple Silicon keeps full clocks well above them
 
 Everything is bundled — SMC tool, control daemon, [macmon](https://github.com/vladkens/macmon) for sensors. No Homebrew, no Terminal.
 
@@ -83,6 +83,8 @@ power telemetry ──feedforward──┐
 temperature ──PI (anti-windup)─┘        ↑
         └── steady-state learning updates the feedforward gain (persisted)
 ```
+
+Once the daemon's own thermal model predicts temperature clearly better than "no change", it switches to **model predictive control**: every tick it simulates the next minute for each candidate fan speed and picks the one with the lowest cost. Each profile weighs the cost differently: Quiet penalizes fan speed and speed changes, Cool penalizes temperature above target, and Power Saver penalizes fan power. The model has a chip layer and a heatsink layer. It is fitted online from the last ~2 hours using live power from macmon. Internal-display backlight power is subtracted because that heat leaves through the lid; with the lid closed it is zero. Until the model passes that check, the PI + feedforward loop above runs.
 
 Three small programs, each doing one job:
 
@@ -140,7 +142,7 @@ Under light load, yes. Under sustained heavy load (compiling, local LLMs), physi
 
 Not by default — on battery power Fanctl releases fan control and stops sampling entirely.
 
-If you turn on "Keep controlling fans on battery" in the control panel (or run `fanctl battery on`), it switches to the Power Saver profile (65 °C target, RPM ceiling, half the sampling rate) when unplugged and restores your previous profile when plugged back in. That costs some battery for sampling and fan power.
+If you turn on "Keep controlling fans on battery" in the control panel (or run `fanctl battery on`), it switches to the Power Saver profile (85 °C target, RPM ceiling, half the sampling rate) when unplugged and restores your previous profile when plugged back in. That costs some battery for sampling and fan power.
 
 </details>
 

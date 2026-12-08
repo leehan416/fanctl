@@ -8,7 +8,7 @@
 
 你的 MacBook 整天温温的，是因为苹果把风扇调校成了"静音优先"——<br>
 芯片不到 **90 °C** 风扇几乎不转。Fanctl 把温度目标还给你：<br>
-选定 **48 / 55 / 58 °C**，自学习控制器安静地帮你守住。
+选定 **65 / 75 / 80 / 85 °C**，自学习控制器安静地帮你守住。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/TomEageer/fanctl?color=brightgreen&label=release)](https://github.com/TomEageer/fanctl/releases/latest)
@@ -57,7 +57,7 @@
 1. **[下载 Fanctl.zip](https://github.com/TomEageer/fanctl/releases/latest/download/Fanctl.zip)** 并解压
 2. 把 `Fanctl.app` 拖进 **应用程序**，首次 **右键 → 打开**（ad-hoc 签名）
 3. 按提示点 **安装** — 输一次管理员密码装好后台服务，之后开机自启
-4. 选一个模式：**安静**（58 °C，带转速硬上限）、**均衡**（55 °C）、**凉爽**（48 °C）、**省电**（65 °C）
+4. 选一个模式：**安静**（80 °C，带转速硬上限）、**均衡**（75 °C）、**凉爽**（65 °C）、**省电**（85 °C，限制最高转速）。目标为 CPU 核心平均温度，Apple Silicon 在远高于此的温度下仍保持全频
 
 所有组件都在包里——SMC 工具、控制守护进程、传感器读取用的 [macmon](https://github.com/vladkens/macmon)。不需要 Homebrew，不需要终端。
 
@@ -82,6 +82,8 @@ sudo ./install.sh
 温度 ──PI（抗积分饱和）─┘        ↑
         └── 稳态学习持续更新前馈增益（持久化）
 ```
+
+守护进程自带的热模型一旦预测明显优于"温度不变"基线，就切换到**模型预测控制**：每拍对各候选转速模拟未来一分钟，选代价最小的。各性格的代价权重不同：静音档惩罚转速与转速变化，冷却档惩罚超目标温度，省电档惩罚风扇功耗。模型分芯片与散热片两层，用 macmon 的实时功耗在线拟合最近约 2 小时的数据；内屏背光的电在屏幕里散掉，会被扣除，合盖时为 0。模型通过检验之前，沿用上面的 PI + 前馈。
 
 三个小程序，各司其职：
 
@@ -139,7 +141,7 @@ sudo ./install.sh
 
 默认不费——用电池时 Fanctl 释放风扇控制并完全停止采样。
 
-若在控制面板打开「用电池时继续调速」（或执行 `fanctl battery on`），拔掉电源时会切到省电档（目标 65 °C、限制最高转速、采样频率减半），插回后恢复原来的性格；采样和风扇会消耗少量电量。
+若在控制面板打开「用电池时继续调速」（或执行 `fanctl battery on`），拔掉电源时会切到省电档（目标 85 °C、限制最高转速、采样频率减半），插回后恢复原来的性格；采样和风扇会消耗少量电量。
 
 </details>
 

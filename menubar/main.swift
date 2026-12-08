@@ -14,14 +14,15 @@ var fanMax = 7826.0
 var rpmAxisMax = 8000.0
 var ffGain = 110.0             // 由守护进程回填：每瓦发热需要多少转速（回退用）
 // 本机热模型（守护进程在线辨识）：散热功率 = (k0 + k1·rpm/1000) × (温度 − 环境温度)
-struct ThermalModel { var k0: Double; var k1: Double; var tamb: Double; var n: Int }
+// 两节点模型：芯片温度 = 散热片温度 + rj × 功耗；散热按散热片温度算
+struct ThermalModel { var k0: Double; var k1: Double; var tamb: Double; var rj: Double }
 var thermal: ThermalModel? = nil
 var lowRangeOn = false          // 由守护进程状态回填
 var battCtlOn = false           // 同上：电池供电时是否继续调速
 var spinFloor = 1000.0
-func dissipation(rpm: Double, temp: Double) -> Double? {
+func dissipation(rpm: Double, temp: Double, watts: Double) -> Double? {
     guard let m = thermal else { return nil }
-    return max(0, (m.k0 + m.k1 * rpm / 1000) * (temp - m.tamb))
+    return max(0, (m.k0 + m.k1 * rpm / 1000) * (temp - m.rj * watts - m.tamb))
 }
 
 // MARK: - 本地化
@@ -457,7 +458,7 @@ final class ChartView: NSView {
         let wMax: Double = {
             guard thermal != nil else { return 60 }
             let peak = samples.map { s in
-                max(s.w, s.rpm.flatMap { dissipation(rpm: $0, temp: s.temp) } ?? 0) }.max() ?? 60
+                max(s.w, s.rpm.flatMap { dissipation(rpm: $0, temp: s.temp, watts: s.w) } ?? 0) }.max() ?? 60
             return max(20, (peak / 10).rounded(.up) * 10)
         }()
         func pyWatt(_ v: Double) -> CGFloat { plot.minY + CGFloat(min(v, wMax) / wMax) * plot.height }
@@ -522,7 +523,7 @@ final class ChartView: NSView {
             strokeSeries(samples.map { (px($0.ts), pyWatt($0.w), $0.ts) }, lineWidth: 1.0, dashed: true)
             NSColor.systemTeal.setStroke()
             strokeSeries(samples.compactMap { s in
-                s.rpm.flatMap { dissipation(rpm: $0, temp: s.temp) }
+                s.rpm.flatMap { dissipation(rpm: $0, temp: s.temp, watts: s.w) }
                      .map { (px(s.ts), pyWatt($0), s.ts) }
             }, lineWidth: 1.2)
         } else {
@@ -680,7 +681,13 @@ final class SpeedControlView: NSView {
     var actual: Double = fanMin
     var setpoint: Double?
     var isEnabled = true
-    var dragging = false
+    // 菜单在拖动途中关闭时收不到 mouseUp，单靠标志会永久卡在"拖动中"，显示从此不再刷新；
+    // 以鼠标左键是否仍按着为准
+    private var dragFlag = false
+    var dragging: Bool {
+        get { dragFlag && NSEvent.pressedMouseButtons & 1 != 0 }
+        set { dragFlag = newValue }
+    }
     var onPick: ((Int) -> Void)?
     var onDrag: ((Int) -> Void)?
 
@@ -1476,7 +1483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
            let k0 = (tm["k0"] as? NSNumber)?.doubleValue,
            let k1 = (tm["k1"] as? NSNumber)?.doubleValue,
            let ta = (tm["tamb"] as? NSNumber)?.doubleValue {
-            thermal = ThermalModel(k0: k0, k1: k1, tamb: ta, n: (tm["n"] as? NSNumber)?.intValue ?? 0)
+            thermal = ThermalModel(k0: k0, k1: k1, tamb: ta, rj: (tm["rj"] as? NSNumber)?.doubleValue ?? 0)
         } else if j["thermal"] is NSNull { thermal = nil }
         if let mn = (j["fanMin"] as? NSNumber)?.doubleValue,
            let mx = (j["fanMax"] as? NSNumber)?.doubleValue, mx > mn {

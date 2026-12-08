@@ -28,7 +28,7 @@ class BatteryTests(unittest.TestCase):
         f.RUNDIR = tempfile.gettempdir()
         f.write_status = self.modes.append
         f.smcfan = lambda *a: self.smc.append(a)
-        f.state["tm"] = f.tm_init()
+        f.state["pm"] = f.pm_init()
 
     def loop(self, steps):
         """Drive main() through (on_ac, command) steps; returns state seen by each control tick."""
@@ -46,7 +46,7 @@ class BatteryTests(unittest.TestCase):
             c, cmd[0] = cmd[0], None
             return c
 
-        def tick(temp):
+        def tick(temp, sys_w=None):
             f.handle_command()
             ticks.append((f.state["profile"], f.state["override"], f.macmon_proc.ms))
 

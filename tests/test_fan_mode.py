@@ -48,11 +48,12 @@ class FanModeTests(unittest.TestCase):
         f.save_model = lambda *args, **kwargs: None
         f.handle_command = lambda: None
         f.read_power_watts = lambda: 8.0
+        f.read_backlight_ma = lambda: 0.0
         f.time = SimpleNamespace(time=lambda: 1000.0)
         self.assertTrue(f.probe_fans())
         f.state.update(
             manual=True, rpm=2000.0, written=2000.0,
-            ticks=f.MODE_REASSERT - 1, last_temp=55.0, tm=f.tm_init(),
+            ticks=f.MODE_REASSERT - 1, last_temp=55.0, pm=f.pm_init(),
         )
         return f, hardware, statuses
 
@@ -61,7 +62,7 @@ class FanModeTests(unittest.TestCase):
             with self.subTest(mode_key=key):
                 f, hardware, statuses = self.controller(key)
                 hardware["mode"] = 0
-                f.control_tick(55.0)
+                f.control_tick(f.prof()["target"])
                 self.assertFalse(f.state["manual"])
                 self.assertEqual(f.state["written"], 0.0)
                 self.assertEqual(statuses[-1], "auto")
@@ -71,8 +72,8 @@ class FanModeTests(unittest.TestCase):
             with self.subTest(mode_key=key):
                 f, hardware, statuses = self.controller(key)
                 hardware["mode"] = 0
-                f.control_tick(55.0)
-                f.control_tick(55.0)
+                f.control_tick(f.prof()["target"])
+                f.control_tick(f.prof()["target"])
                 self.assertEqual(hardware["mode"], 1)
                 self.assertTrue(f.state["manual"])
                 self.assertEqual(statuses[-1], "manual")
@@ -82,8 +83,8 @@ class FanModeTests(unittest.TestCase):
             with self.subTest(mode_key=key):
                 f, hardware, statuses = self.controller(key)
                 hardware["mode"] = 3
-                f.control_tick(55.0)
-                f.control_tick(55.0)
+                f.control_tick(f.prof()["target"])
+                f.control_tick(f.prof()["target"])
                 self.assertEqual(hardware["mode"], 3)
                 self.assertFalse(f.state["manual"])
                 self.assertEqual(f.state["err"], "fan_control_yield")

@@ -47,6 +47,10 @@ PMSET = "/usr/bin/pmset"
 
 HIST_KEEP = 2400            # 修剪后保留的样本数（约 2 小时 @3s）
 HIST_TRIM_AT = 4800
+# TEMP(trace): 模型预测控制调参用的分析记录。收集到足够数据、确认权重与背光/充电/合盖行为后删除
+#              （连同 append_trace、read_clamshell 及其调用点，搜索 "TEMP(trace)"）。
+TRACE_DIR = RUNDIR + "/trace"
+TRACE_DAYS = 7
 FAN_MIN_DEFAULT = 2000.0    # 探测失败时的保守回退值
 FAN_MAX_DEFAULT = 7000.0
 
@@ -77,8 +81,8 @@ FF_HEADROOM = 600.0
 # 否则风扇会在"停转/起转"之间反复抖动。进出低转区带迟滞，温度一回升立即退出。
 LOW_SPIN_FRAC = 0.45        # 物理最低转速估计 ≈ 标称最低 × 0.45（本机 2317→1042，实测 ~1050）
 LOW_SPIN_ABS = 700.0        # 估计值的绝对下限，防某些机型标称值过低
-LOW_MARGIN_ON = 8.0         # 温度低于「目标−此值」才允许进入低转区
-LOW_MARGIN_OFF = 4.0        # 温度回升到「目标−此值」立即退出（迟滞）
+LOW_MARGIN_ON = 5.0         # 温度低于「目标−此值」才允许进入低转区
+LOW_MARGIN_OFF = 0.0        # 温度回升到「目标−此值」立即退出（迟滞）
 LOW_TEMP_ALPHA = 0.2        # 低转区判定所用温度的平滑系数（每拍）：滤掉单拍尖峰，真升温数拍内即跟上
 LOW_START_TICKS = 3         # 停转中需连续 N 拍要求转动才起转；真升温会退出低转区，不受此限
 LOW_POWER_MAX = 30.0        # 功耗高于此值不进低转区，留足散热余量
@@ -97,19 +101,28 @@ WAKE_GRACE = 45.0           # 唤醒后让系统自行稳定的等待时间
 LOCK_ESCALATE = 600.0       # 持续这么久仍拿不到控制权，才升级为"需要重启"
 
 # 调速性格：quiet 有噪音天花板 / balanced 压住上升徐徐落温 / cool 尽快压下再回落保持
+# 目标温度是 CPU 核心平均温度（macmon cpu_temp_avg），不是最热点：
+#   M3 实测满载 100°C 仍保持全频，掌托此时也只有约 33°C，压到 50 多度只换来噪音。
+#   cap_frac 按本机量程（2317–6800）折算：quiet≈4000 rpm（约 34 dBA，与系统自身高温时的转速相当），
+#   eco≈4500 rpm（约 37 dBA）。待用户数据积累后再按实测调整。
+# mpc: 模型预测控制的代价权重。wt 温度超目标，wu 转速（pu 次方：2≈噪音，3≈风扇功耗），
+#      wd 转速变化。静音档重 wu/wd，冷却档重 wt，省电档按风扇功耗（三次方）计。
 PROFILES = {
     # ff_margin: 前馈的温度裕度——温度低于 (目标−裕度) 时前馈完全不发力，
     #            越接近目标越放开。避免"功耗高但温度压得住"时无谓地冲高转速。
-    "quiet":    dict(target=58.0, kp=45.0,  ki=4.0, kd=200.0, up=(100.0, 200.0, 350.0),
-                     down=100.0, spike=25.0, ff_scale=0.70, cap_frac=0.75, ff_margin=10.0),
-    "balanced": dict(target=55.0, kp=70.0,  ki=6.0, kd=300.0, up=(150.0, 300.0, 500.0),
-                     down=120.0, spike=45.0, ff_scale=1.00, cap_frac=1.00, ff_margin=8.0),
-    "cool":     dict(target=48.0, kp=130.0, ki=8.0, kd=450.0, up=(300.0, 500.0, 800.0),
-                     down=150.0, spike=60.0, ff_scale=1.25, cap_frac=1.00, ff_margin=5.0),
-    # eco: 电池省电档。目标温度高，轻载时基本不接管；电池下功耗遥测约 60s 才更新一次，
-    #      突增预压制失去意义故关闭，以温度反馈为主。
-    "eco":      dict(target=65.0, kp=45.0,  ki=4.0, kd=200.0, up=(150.0, 300.0, 500.0),
-                     down=150.0, spike=0.0,  ff_scale=0.50, cap_frac=0.75, ff_margin=8.0),
+    "quiet":    dict(target=80.0, kp=45.0,  ki=4.0, kd=200.0, up=(100.0, 200.0, 350.0),
+                     down=100.0, spike=25.0, ff_scale=0.70, cap_frac=0.375, ff_margin=10.0,
+                     mpc=dict(wt=4.0, wu=0.6, pu=2, wd=1.5)),
+    "balanced": dict(target=75.0, kp=70.0,  ki=6.0, kd=300.0, up=(150.0, 300.0, 500.0),
+                     down=120.0, spike=45.0, ff_scale=1.00, cap_frac=1.00, ff_margin=8.0,
+                     mpc=dict(wt=6.0, wu=0.3, pu=2, wd=0.8)),
+    "cool":     dict(target=65.0, kp=130.0, ki=8.0, kd=450.0, up=(300.0, 500.0, 800.0),
+                     down=150.0, spike=60.0, ff_scale=1.25, cap_frac=1.00, ff_margin=5.0,
+                     mpc=dict(wt=10.0, wu=0.1, pu=2, wd=0.4)),
+    # eco: 电池省电档。目标温度高，轻载时基本不接管；突增预压制关闭，以温度反馈为主。
+    "eco":      dict(target=85.0, kp=45.0,  ki=4.0, kd=200.0, up=(150.0, 300.0, 500.0),
+                     down=150.0, spike=0.0,  ff_scale=0.50, cap_frac=0.49, ff_margin=8.0,
+                     mpc=dict(wt=3.0, wu=0.15, pu=3, wd=1.0)),
 }
 
 state = {
@@ -119,7 +132,7 @@ state = {
     "profile": "balanced", "gains": {}, "model_dirty": False, "model_saved": 0.0,
     "fan_min": FAN_MIN_DEFAULT, "fan_max": FAN_MAX_DEFAULT, "fans": 0,
     "fan_mode_key": None,
-    "ticks": 0, "hist_n": 0, "watts_good": None, "tm": None, "machine": None,
+    "ticks": 0, "hist_n": 0, "watts_good": None, "pm": None, "machine": None,
     "low_range": False, "in_low": False, "t_slow": None, "start_req": 0,
     # batt_ctl: 用户是否允许电池供电时继续调速；on_batt: 当前正以该方式运行；
     # ac_profile: 电池期间暂存的插电性格，插回电源时恢复（落盘的也始终是它）
@@ -343,30 +356,31 @@ def on_ac_power():
         return True                      # 判定失败按插电处理，宁多转不少转
 
 
-# ---------------------------------------------------------------- 热模型辨识
+# ---------------------------------------------------------------- 热模型（两节点）
 #
-# 动态能量守恒（不要求稳态，每个采样点都可用）：
-#     C·dT/dt = P_in − h(rpm)·(T − T_amb)
-#   其中 h(rpm) = k0 + k1·(rpm/1000)  [W/°C]  是本机固有散热能力曲线
-#         C                            [J/°C] 是等效热容（解释温度滞后）
-# 整理成线性回归：
-#     P = C·(dT/dt) + k0·T + k1·(r·T) − k0·T_amb − k1·T_amb·r
-#   特征 x = [dTs, T, r·T, 1, r]（dTs = dT/dt×100 做数值缩放），θ = [Cs, A, B, E, D]
-#   则 C = Cs·100, k0 = A, k1 = B, T_amb = −E/A
-# 用带遗忘因子的充分统计量在线累积，随积灰/散热垫/季节自适应。
+# 芯片温度跟着功耗秒级跳变，散热片才是慢变量，所以分两层：
+#     芯片   T  = Ts + rj·P                         rj: 芯片→散热片热阻 [°C/W]
+#     散热片 cap·dTs/dt = P − (k0 + k1·r)·(Ts − tamb)   r = 转速/1000
+#     P = macmon sys_power − kb·背光电流(mA)          屏幕的电在屏幕里散掉，不进散热片
+# 合盖（clamshell）时内屏背光电流为 0，扣除项自动归零。
+# 参数在线拟合：最近约 2 小时样本上最小化 PM_H 步（30 秒）开环预测误差。
+# 只有预测明显好于"温度不变"基线时才信任模型、启用模型预测控制，否则沿用 PI。
 
-TM_DECAY = 0.9995         # 每样本对历史统计量的遗忘因子（半衰期约 1400 样本 ≈ 1.2 小时）
-TM_REFIT_EVERY = 40
-TM_MIN_SAMPLES = 120      # 约 6 分钟连续数据
-TM_RIDGE = 1e-5
-TM_DIM = 5
-TM_RMS_MAX = 15.0         # 残差门槛（W）：超过说明模型没解释数据，属退化解不发布
-TM_AMB_LO, TM_AMB_HI = 10.0, 40.0   # 环境温度一维搜索范围；解贴边界=退化，拒绝
-# 关于可辨识性：闭环下转速由温度决定，(T) 与 (r·T) 高度共线，k0/k1/T_amb 的"拆分"
-# 长期偏斜。实测（合成数据）表明这不影响我们真正使用的量——工作区间内的散热功率
-# h·ΔT 预测误差约 4%。曾评估过叠加正弦抖动做持续激励：只有幅度大到 ±330 RPM 才
-# 能显著改善拆分，那个幅度人耳可闻，得不偿失，故不采用；日常的手动定速/切换性格/
-# 最大转速已提供足够的天然激励。
+PM_KEYS = ("rj", "cap", "k0", "k1", "tamb", "kb")
+PM_LO = dict(rj=0.0, cap=30.0, k0=0.02, k1=0.0, tamb=10.0, kb=0.0)
+PM_HI = dict(rj=2.0, cap=2000.0, k0=2.0, k1=1.0, tamb=45.0, kb=1.5)
+PM_BUF = 2400             # 拟合窗口（样本数，约 2 小时 @3s）
+PM_MIN = 200              # 至少这么多样本才拟合（约 10 分钟）
+PM_REFIT = 200            # 每 N 个新样本重拟一次
+PM_H = 10                 # 预测步数（30 秒 @3s）
+PM_STRIDE = 4             # 预测起点间隔，控制拟合耗时
+PM_GAP = 10.0             # 相邻样本间隔超过此值视为断档，跨断档的窗口不用
+PM_TRUST = 0.8            # 模型误差 < 基线误差 × 此值 才启用模型预测控制
+PM_TRUST_N = 150          # 且风扇转过的预测窗口至少这么多（约 30 分钟），几十个窗口偶然达标不算
+PM_OBS = 0.3              # 观测器校正增益：用实测芯片温度修正散热片温度估计
+PM_W_MAX = 300.0          # 高于此值的 sys_power 视为读数故障（实测出现过 5516 W）
+BACKLIGHT_EVERY = 10      # 每 N 拍读一次背光电流
+PM_KB_SPAN = 1.0          # 窗口内背光电流变化至少这么多 mA 才拟合背光系数
 
 
 def machine_id():
@@ -375,6 +389,26 @@ def machine_id():
                               capture_output=True, text=True, timeout=5).stdout.strip()
     except Exception:
         return "unknown"
+
+
+# 机型先验（C/100, k0, k1）：模型拟合的起点，数据会逐步覆盖它
+MACHINE_PRIORS = {
+    "Mac16,8":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M4 Pro（本机实测辨识）
+    "Mac16,7":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M4 Pro/Max
+    "Mac16,6":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M4 Max
+    "Mac16,5":  (2.4, 0.26, 0.12),   # MacBook Pro 16" M4 Max
+    "Mac16,1":  (1.6, 0.18, 0.09),   # MacBook Pro 14" M4
+    "Mac15,3":  (0.42, 0.73, 0.064), # MacBook Pro 14" M3（本机实测，两节点模型拟合）
+    "Mac15,7":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M3 Pro/Max
+    "Mac15,9":  (2.4, 0.26, 0.12),   # MacBook Pro 16" M3 Max
+    "Mac14,5":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M2 Pro/Max
+    "Mac14,6":  (2.4, 0.26, 0.12),   # MacBook Pro 16" M2 Pro/Max
+    "MacBookPro18,3": (2.0, 0.21, 0.10),   # 14" M1 Pro/Max
+    "MacBookPro18,1": (2.4, 0.26, 0.12),   # 16" M1 Pro/Max
+    "Mac14,12": (2.6, 0.30, 0.14),   # Mac mini M2 Pro
+    "Mac16,11": (2.6, 0.30, 0.14),   # Mac mini M4 Pro
+}
+TM_PRIOR_GENERIC = (2.0, 0.15, 0.08)
 
 
 def machine_prior():
@@ -387,178 +421,200 @@ def machine_prior():
     return (cap, k0 * scale, k1 * scale)
 
 
-def tm_init():
-    return {"S": [[0.0] * TM_DIM for _ in range(TM_DIM)], "b": [0.0] * TM_DIM, "syy": 0.0,
-            "n": 0.0, "since_fit": 0, "k0": None, "k1": None, "tamb": None,
-            "cap": None, "rms": None}
+def pm_default():
+    cap, k0, k1 = machine_prior()
+    return dict(rj=0.6, cap=cap * 100.0, k0=k0, k1=k1, tamb=30.0, kb=0.4)
 
 
-def tm_features(temp, rpm, dtemp_dt):
+def pm_init():
+    return {"par": pm_default(), "buf": [], "since_fit": 0, "trusted": False,
+            "rmse": None, "base": None, "ts": None}
+
+
+def pm_heat(w, backlight_ma, par):
+    return max(0.0, w - par["kb"] * backlight_ma)
+
+
+def pm_step(ts, heat, r, dt, par):
+    """散热片温度前进 dt 秒（显式欧拉，dt 大于时间常数时分小步，防数值发散）。"""
+    tau = par["cap"] / max(par["k0"] + par["k1"] * r, 1e-3)
+    n = max(1, int(dt / (tau * 0.5)) + 1)
+    h = dt / n
+    for _ in range(n):
+        ts += h / par["cap"] * (heat - (par["k0"] + par["k1"] * r) * (ts - par["tamb"]))
+    return ts
+
+
+def pm_errors(buf, par, horizon=PM_H, stride=PM_STRIDE, spinning=False):
+    """返回 (模型预测均方误差, "温度不变"基线均方误差, 窗口数)。
+    buf 元素: (dt, 芯片温度, 功耗W, 转速/1000, 背光mA)。spinning: 只算风扇转过的窗口。"""
+    se = sb = 0.0
+    n = 0
+    for k in range(0, len(buf) - horizon, stride):
+        if any(buf[j][0] > PM_GAP for j in range(k + 1, k + horizon + 1)):
+            continue
+        if spinning and not any(buf[j][3] > 0 for j in range(k, k + horizon + 1)):
+            continue
+        heat0 = pm_heat(buf[k][2], buf[k][4], par)
+        ts = buf[k][1] - par["rj"] * heat0
+        for j in range(k, k + horizon):
+            ts = pm_step(ts, pm_heat(buf[j][2], buf[j][4], par), buf[j][3], buf[j + 1][0], par)
+        tk = buf[k + horizon]
+        pred = ts + par["rj"] * pm_heat(tk[2], tk[4], par)
+        se += (pred - tk[1]) ** 2
+        sb += (buf[k][1] - tk[1]) ** 2
+        n += 1
+    return (se / n, sb / n, n) if n else (None, None, 0)
+
+
+def nelder_mead(fn, x0, step=0.1, iters=250):
+    """无导数最小化（标准 Nelder–Mead），x 在 [0,1]^d 归一化空间内。"""
+    d = len(x0)
+    clamp = lambda x: [min(1.0, max(0.0, v)) for v in x]
+    pts = [clamp(x0)] + [clamp([x0[j] + (step if j == i else 0.0) for j in range(d)])
+                         for i in range(d)]
+    vals = [fn(p) for p in pts]
+    for _ in range(iters):
+        order = sorted(range(d + 1), key=lambda i: vals[i])
+        pts = [pts[i] for i in order]
+        vals = [vals[i] for i in order]
+        cen = [sum(p[j] for p in pts[:-1]) / d for j in range(d)]
+        refl = clamp([cen[j] + (cen[j] - pts[-1][j]) for j in range(d)])
+        fr = fn(refl)
+        if fr < vals[0]:
+            exp = clamp([cen[j] + 2 * (cen[j] - pts[-1][j]) for j in range(d)])
+            fe = fn(exp)
+            pts[-1], vals[-1] = (exp, fe) if fe < fr else (refl, fr)
+        elif fr < vals[-2]:
+            pts[-1], vals[-1] = refl, fr
+        else:
+            con = clamp([cen[j] + 0.5 * (pts[-1][j] - cen[j]) for j in range(d)])
+            fc = fn(con)
+            if fc < vals[-1]:
+                pts[-1], vals[-1] = con, fc
+            else:
+                for i in range(1, d + 1):
+                    pts[i] = clamp([pts[0][j] + 0.5 * (pts[i][j] - pts[0][j]) for j in range(d)])
+                    vals[i] = fn(pts[i])
+    i = min(range(d + 1), key=lambda i: vals[i])
+    return pts[i], vals[i]
+
+
+def pm_fit():
+    """在缓冲区上重拟参数；预测明显优于基线才标记可信。"""
+    pm = state["pm"]
+    buf = pm["buf"]
+    if len(buf) < PM_MIN:
+        return
+    # 亮度没变过时背光系数不可辨识：它只会当成常数偏置漂到边界，此时钉回默认值不拟
+    bls = [s[4] for s in buf]
+    keys = [k for k in PM_KEYS if k != "kb" or max(bls) - min(bls) >= PM_KB_SPAN]
+    fixed = dict(pm["par"])
+    if "kb" not in keys:
+        fixed["kb"] = pm_default()["kb"]
+    to_x = lambda par: [(par[k] - PM_LO[k]) / (PM_HI[k] - PM_LO[k]) for k in keys]
+    to_par = lambda x: dict(fixed, **{k: PM_LO[k] + x[i] * (PM_HI[k] - PM_LO[k])
+                                      for i, k in enumerate(keys)})
+    prior = to_x(pm_default())
+
+    def cost(x):
+        mse, _, n = pm_errors(buf, to_par(x))
+        if not n:
+            return 1e9
+        # 弱先验：数据说不清的方向（如背光系数在亮度不变时）停在先验附近
+        return mse + 0.05 * sum((a - b) ** 2 for a, b in zip(x, prior))
+
+    # 同时从当前值和先验出发：只从当前值出发时，一段无激励数据（整夜停转待机）会把参数推到边界，
+    # 单纯形贴着边界塌缩后再也出不来
+    x = min((nelder_mead(cost, x0) for x0 in (to_x(pm["par"]), prior)), key=lambda r: r[1])[0]
+    par = to_par(x)
+    mse, base, n = pm_errors(buf, par)
+    if not n:
+        return
+    rmse, brmse = mse ** 0.5, base ** 0.5
+    # 可信只看风扇转过的窗口：整夜停转待机的数据里没有风扇效果的信息，
+    # 在那上面预测得好不代表负载来时选得对转速
+    smse, sbase, sn = pm_errors(buf, par, spinning=True)
+    trusted = sn >= PM_TRUST_N and smse < sbase * PM_TRUST ** 2
+    pm.update(par=par, rmse=rmse, base=brmse)
+    if trusted != pm["trusted"] or state["ticks"] % 1200 < PM_REFIT:
+        log("plant model: %s rmse=%.2f base=%.2f n=%d spinning=%d %s" % (
+            " ".join("%s=%.3g" % (k, par[k]) for k in PM_KEYS), rmse, brmse, n, sn,
+            "trusted" if trusted else "not trusted"))
+    pm["trusted"] = trusted
+    state["model_dirty"] = True
+    save_model()              # 暂停/自定义模式下 control_tick 不走到保存点，这里补上
+
+
+def pm_observe(temp, w, rpm, dt):
+    """记一条样本并更新散热片温度估计（预测 + 用实测芯片温度校正）。"""
+    pm = state["pm"]
+    par = pm["par"]
     r = rpm / 1000.0
-    return [dtemp_dt * 100.0, temp, r * temp, 1.0, r]
+    bl = state.get("backlight_ma", 0.0)
+    pm["buf"].append((dt, temp, w, r, bl))
+    del pm["buf"][:-PM_BUF]
+    heat = pm_heat(w, bl, par)
+    if pm["ts"] is None or dt > PM_GAP:
+        pm["ts"] = temp - par["rj"] * heat
+    else:
+        pm["ts"] = pm_step(pm["ts"], heat, r, dt, par)
+        pm["ts"] += PM_OBS * (temp - (pm["ts"] + par["rj"] * heat))
+    pm["since_fit"] += 1
+    if pm["since_fit"] >= PM_REFIT:
+        pm["since_fit"] = 0
+        pm_fit()
 
 
-def tm_add(temp, rpm, watts, dtemp_dt):
-    tm = state["tm"]
-    x = tm_features(temp, rpm, dtemp_dt)
-    for i in range(TM_DIM):
-        for j in range(TM_DIM):
-            tm["S"][i][j] = tm["S"][i][j] * TM_DECAY + x[i] * x[j]
-        tm["b"][i] = tm["b"][i] * TM_DECAY + x[i] * watts
-    tm["syy"] = tm["syy"] * TM_DECAY + watts * watts
-    tm["n"] = tm["n"] * TM_DECAY + 1.0
-    tm["since_fit"] += 1
-
-
-def solve_lin(S, b, dim):
-    """高斯消元（部分主元 + 岭正则），奇异返回 None。"""
-    m = [[S[i][j] + (TM_RIDGE if i == j else 0.0) for j in range(dim)] + [b[i]] for i in range(dim)]
-    for c in range(dim):
-        p = max(range(c, dim), key=lambda r: abs(m[r][c]))
-        if abs(m[p][c]) < 1e-12:
-            return None
-        m[c], m[p] = m[p], m[c]
-        for r in range(dim):
-            if r == c:
-                continue
-            f = m[r][c] / m[c][c]
-            for k in range(c, dim + 1):
-                m[r][k] -= f * m[c][k]
-    return [m[i][dim] / m[i][i] for i in range(dim)]
-
-
-def tm_project(a):
-    """把 5 维统计量投影成"给定环境温度 a"下的 3 参正规方程。
-    特征: f = [dTs, (T − a), r·(T − a)]，天然满足 h·ΔT 的物理约束。"""
-    S, b = state["tm"]["S"], state["tm"]["b"]
-    G = [[0.0] * 3 for _ in range(3)]
-    G[0][0] = S[0][0]
-    G[0][1] = G[1][0] = S[0][1] - a * S[0][3]
-    G[0][2] = G[2][0] = S[0][2] - a * S[0][4]
-    G[1][1] = S[1][1] - 2 * a * S[1][3] + a * a * S[3][3]
-    G[1][2] = G[2][1] = S[1][2] - a * S[1][4] - a * S[3][2] + a * a * S[3][4]
-    G[2][2] = S[2][2] - 2 * a * S[2][4] + a * a * S[4][4]
-    c = [b[0], b[1] - a * b[3], b[2] - a * b[4]]
-    return G, c
-
-
-# 弱先验（物理量级）：闭环下转速与温度共线，靠先验稳住不可辨识方向
-# 出厂先验 + 每机自学：不同芯片/机身（M1~M4、Pro/Max、14"/16"）散热能力差异很大，
-# 无法用一套常数覆盖。策略是按机型给一个物理量级合理的先验作为起点，实测数据以弱
-# 先验权重逐步覆盖它——新机第一分钟就有可用模型，用得越久越贴合这台机器的真实情况
-# （积灰、散热垫、季节变化都会被持续跟踪）。先验按 hw.model 匹配，未知机型按风扇
-# 数量与转速量程推算。
-MACHINE_PRIORS = {                # hw.model → (C/100, k0, k1)
-    "Mac16,8":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M4 Pro（本机实测辨识）
-    "Mac16,7":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M4 Pro/Max
-    "Mac16,6":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M4 Max
-    "Mac16,5":  (2.4, 0.26, 0.12),   # MacBook Pro 16" M4 Max
-    "Mac16,1":  (1.6, 0.18, 0.09),   # MacBook Pro 14" M4
-    "Mac15,3":  (1.6, 0.18, 0.09),   # MacBook Pro 14" M3
-    "Mac15,7":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M3 Pro/Max
-    "Mac15,9":  (2.4, 0.26, 0.12),   # MacBook Pro 16" M3 Max
-    "Mac14,5":  (2.0, 0.21, 0.10),   # MacBook Pro 14" M2 Pro/Max
-    "Mac14,6":  (2.4, 0.26, 0.12),   # MacBook Pro 16" M2 Pro/Max
-    "MacBookPro18,3": (2.0, 0.21, 0.10),   # 14" M1 Pro/Max
-    "MacBookPro18,1": (2.4, 0.26, 0.12),   # 16" M1 Pro/Max
-    "Mac14,12": (2.6, 0.30, 0.14),   # Mac mini M2 Pro
-    "Mac16,11": (2.6, 0.30, 0.14),   # Mac mini M4 Pro
-}
-TM_PRIOR_GENERIC = (2.0, 0.15, 0.08)
-TM_PRIOR_W = (3.0, 0.02, 0.02)    # 逐参数先验权重：热容强先验，散热系数交给数据
-
-
-def tm_solve_at(a, cap_s):
-    """给定环境温度 a 与已知热容，解 [k0, k1] 与残差平方和。
-    热容在闭环噪声下不可辨识（自由求解会得到非物理的负值），因此固定为机型先验，
-    作为已知量从方程左边移除：y' = P − C·dT/dt，再对 y' 做二参回归。"""
-    S, b, tm = state["tm"]["S"], state["tm"]["b"], state["tm"]
-    # 特征 f1 = T − a = x1 − a·x3, f2 = r·T − a·r = x2 − a·x4
-    G = [[0.0, 0.0], [0.0, 0.0]]
-    G[0][0] = S[1][1] - 2 * a * S[1][3] + a * a * S[3][3]
-    G[0][1] = G[1][0] = S[1][2] - a * S[1][4] - a * S[3][2] + a * a * S[3][4]
-    G[1][1] = S[2][2] - 2 * a * S[2][4] + a * a * S[4][4]
-    # Σf·y' = Σf·y − C·Σf·x0
-    c = [b[1] - a * b[3] - cap_s * (S[1][0] - a * S[3][0]),
-         b[2] - a * b[4] - cap_s * (S[2][0] - a * S[4][0])]
-    prior = machine_prior()
-    n = max(tm["n"], 1.0)
-    lam = [TM_PRIOR_W[1] * n, TM_PRIOR_W[2] * n]
-    A = [[G[i][j] + (lam[i] if i == j else 0.0) for j in range(2)] for i in range(2)]
-    rhs = [c[0] + lam[0] * prior[1], c[1] + lam[1] * prior[2]]
-    th = solve_lin(A, rhs, 2)
-    if not th:
+def pm_dissipation(temp, rpm, w):
+    """当前散热功率（W）；模型不可信时返回 None。"""
+    pm = state["pm"]
+    if not pm["trusted"] or not temp:
         return None
-    syy2 = tm["syy"] - 2 * cap_s * b[0] + cap_s * cap_s * S[0][0]
-    sse = syy2
-    for i in range(2):
-        sse -= 2 * th[i] * c[i]
-        for j in range(2):
-            sse += th[i] * th[j] * G[i][j]
-    return th, max(sse, 0.0)
+    par = pm["par"]
+    ts = temp - par["rj"] * pm_heat(w, state.get("backlight_ma", 0.0), par)
+    return max(0.0, (par["k0"] + par["k1"] * rpm / 1000.0) * (ts - par["tamb"]))
 
 
-def tm_fit():
-    """剖面似然：环境温度一维搜索，内层解析求 [k0,k1]，热容取机型先验。"""
-    tm = state["tm"]
-    if tm["n"] < TM_MIN_SAMPLES:
-        return
-    cap_s = machine_prior()[0]
+def mpc_rpm(p, w, floor, ceil, dt):
+    """模型预测控制：在 [floor, ceil] 内找一个保持 PM_H×2 步的转速，使
+    温度超目标惩罚 + 转速（噪音/能耗）惩罚 + 转速变化惩罚 之和最小。各档权重见 PROFILES["mpc"]。"""
+    pm = state["pm"]
+    par = pm["par"]
+    m = p["mpc"]
+    heat = pm_heat(w, state.get("backlight_ma", 0.0), par)
+    sf = spin_floor()
+    u0 = state["rpm"]
+    cands = [0.0] if floor <= 0 else []
+    u = max(floor, sf)
+    while u < ceil:
+        cands.append(u)
+        u += 100.0
+    cands.append(ceil)
     best = None
-    a = TM_AMB_LO
-    while a <= TM_AMB_HI:
-        r = tm_solve_at(a, cap_s)
-        if r:
-            th, sse = r
-            if th[0] > 0 and th[1] > 0 and (best is None or sse < best[1]):
-                best = ((th, a), sse)
-        a += 0.5
-    if best is None:
-        return
-    (th, tamb), sse = best
-    k0, k1 = th
-    rms = (sse / max(tm["n"], 1.0)) ** 0.5
-    # 质量门禁：退化解一旦发布会喂给 UI 的产热/散热对比与 diss 估算
-    #（曾出现 T_amb 钉在搜索下界 10°C、rms 47W 仍被发布的实例）
-    reason = None
-    if not (0.02 <= k0 <= 5.0 and 0.01 <= k1 <= 3.0):
-        reason = "coeffs out of range (k0=%.3f k1=%.3f)" % (k0, k1)
-    elif tamb <= TM_AMB_LO + 0.5 or tamb >= TM_AMB_HI - 0.5:
-        reason = "T_amb pinned at search bound (%.1f°C)" % tamb
-    elif rms > TM_RMS_MAX:
-        reason = "residual too large (rms=%.1fW)" % rms
-    if reason:
-        tm["rej"] = tm.get("rej", 0) + 1
-        if tm["rej"] <= 2 or tm["rej"] % 30 == 0:
-            log("thermal model fit rejected: %s (n=%.0f, #%d)" % (reason, tm["n"], tm["rej"]))
-        return
-    tm["rej"] = 0
-    tm.update(k0=k0, k1=k1, tamb=tamb, cap=cap_s * 100.0, rms=rms)
-    log("thermal model: h=%.3f+%.3f·(rpm/1000) W/°C, T_amb=%.1f°C (C=%.0f prior), "
-        "rms=%.1fW, n=%.0f" % (k0, k1, tamb, tm["cap"], tm["rms"], tm["n"]))
+    for u in cands:
+        ts, cost = pm["ts"], 0.0
+        for _ in range(PM_H * 2):
+            ts = pm_step(ts, heat, u / 1000.0, dt, par)
+            e = ts + par["rj"] * heat - p["target"]
+            cost += m["wt"] * e * e if e > 0 else 0.0
+        cost = (cost / (PM_H * 2) + m["wu"] * (u / 1000.0) ** m["pu"]
+                + m["wd"] * ((u - u0) / 1000.0) ** 2)
+        if best is None or cost < best[0]:
+            best = (cost, u)
+    return best[1]
 
 
-def tm_dissipation(temp, rpm):
-    """当前转速与温度下的散热功率（W）。模型未收敛时用机型先验估算（标记 prior）。"""
-    tm = state["tm"]
-    if not temp:
-        return None
-    if tm["k0"] is None:
-        _, k0, k1 = machine_prior()
-        return max(0.0, (k0 + k1 * (rpm / 1000.0)) * (temp - 25.0))
-    return max(0.0, (tm["k0"] + tm["k1"] * (rpm / 1000.0)) * (temp - tm["tamb"]))
+def read_backlight_ma():
+    """内屏背光电流（mA）。合盖/熄屏时为 0；读不到按 0 处理（不扣）。"""
+    try:
+        out = subprocess.run([IOREG, "-r", "-c", "AppleARMBacklight"],
+                             capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r'"BrightnessMicroAmps"\s*=\s*\{[^}]*"value"\s*=\s*(\d+)', out)
+        return int(m.group(1)) / 1000.0 if m else 0.0
+    except Exception:
+        return 0.0
 
-
-def tm_required_rpm(watts, target):
-    """稳态守住目标温度所需的转速；模型未就绪或物理上不可达返回 None。"""
-    tm = state["tm"]
-    if tm["k0"] is None or tm["k1"] <= 0:
-        return None
-    dt = max(target - tm["tamb"], 5.0)
-    return max(0.0, (watts / dt - tm["k0"]) / tm["k1"] * 1000.0)
-
-
-# ---------------------------------------------------------------- 模型持久化
 
 def spin_floor():
     """风扇能维持旋转的最低转速估计；低于它只能是 0（停转）。"""
@@ -632,8 +688,8 @@ def ff_learn(w, corr):
 
 
 def load_model():
-    if state["tm"] is None:
-        state["tm"] = tm_init()
+    if state["pm"] is None:
+        state["pm"] = pm_init()
     try:
         with open(MODEL) as f:
             m = json.load(f)
@@ -642,24 +698,14 @@ def load_model():
     if m.get("machine") and m["machine"] != state["machine"]:
         log("machine changed (%s → %s) — relearning thermal model"
             % (m["machine"], state["machine"]))
-        state["tm"] = tm_init()
         return
-    tmj = m.get("thermal")
-    if isinstance(tmj, dict) and tmj.get("S"):
-        S, b = tmj.get("S"), tmj.get("b")
-        ok = (isinstance(S, list) and len(S) == TM_DIM
-              and all(isinstance(r, list) and len(r) == TM_DIM for r in S)
-              and isinstance(b, list) and len(b) == TM_DIM)
-        if ok:
-            try:
-                state["tm"].update(S=S, b=b, n=float(tmj["n"]),
-                                   syy=float(tmj.get("syy", 0.0)))
-                tm_fit()
-            except (KeyError, TypeError, ValueError):
-                state["tm"] = tm_init()
-        else:
-            log("thermal stats shape changed (%s→%s) — relearning" %
-                (len(S) if isinstance(S, list) else "?", TM_DIM))
+    pl = m.get("plant")
+    if isinstance(pl, dict) and isinstance(pl.get("par"), dict):
+        try:
+            par = {k: min(PM_HI[k], max(PM_LO[k], float(pl["par"][k]))) for k in PM_KEYS}
+            state["pm"]["par"] = par    # 只作拟合起点；可信与否须由本次运行的数据重新证明
+        except (KeyError, TypeError, ValueError):
+            pass
     gains = m.get("gains")
     if isinstance(gains, dict):          # 每档独立增益（目标温度不同，不可共用）
         for k, v in gains.items():
@@ -697,9 +743,8 @@ def save_model(force=False):
             "profile": state["ac_profile"] or state["profile"],
             "updated": now, "machine": state["machine"],
             "low_range": state["low_range"], "batt_ctl": state["batt_ctl"],
-            "thermal": {"S": state["tm"]["S"], "b": state["tm"]["b"],
-                        "syy": state["tm"]["syy"], "n": state["tm"]["n"],
-                        "dim": TM_DIM}}))
+            "plant": {"par": {k: round(v, 4) for k, v in state["pm"]["par"].items()},
+                      "trusted": state["pm"]["trusted"]}}))
         state["model_dirty"] = False
         state["model_saved"] = now
     except OSError:
@@ -710,6 +755,8 @@ def save_model(force=False):
 
 def write_status(mode):
     append_history(mode)
+    if mode != "battery":
+        append_trace(mode)               # TEMP(trace): 数据确认后删除
     live = mode != "battery"             # 电池模式不采样：温度/功耗置空，UI 显示 —
     try:
         payload = {
@@ -727,19 +774,18 @@ def write_status(mode):
             # UI 用它把功耗折合成"守住当前目标温度所需的转速"，两线才可直接比较
             "ffGain": round(ff_gain() * prof()["ff_scale"], 1),
             "target": prof()["target"],
-            "tmSamples": int(state["tm"]["n"]), "tmNeed": TM_MIN_SAMPLES,
-            "tmLearned": state["tm"]["k0"] is not None,
+            "tmSamples": len(state["pm"]["buf"]), "tmNeed": PM_MIN,
+            "tmLearned": state["pm"]["trusted"],
+            "ctl": state.get("ctl"),
             "machine": state["machine"],
             # 正在充电时报充电功率（W），UI 加 ⚡ 标注；不充为 null
             "chargeW": (round(state["charge_w"], 1)
                         if live and state.get("charge_w", 0.0) > 1.0 else None),
-            "thermal": ({"k0": round(state["tm"]["k0"], 4),
-                         "k1": round(state["tm"]["k1"], 4),
-                         "tamb": round(state["tm"]["tamb"], 1),
-                         "cap": round(state["tm"]["cap"] or 0, 0),
-                         "n": int(state["tm"]["n"])}
-                        if state["tm"]["k0"] is not None else None),
-            "diss": (round(d, 1) if (d := tm_dissipation(state["temp"], state["act"])) else None),
+            # rj 让 UI 把芯片温度换算成散热片温度再算散热功率
+            "thermal": ({k: round(state["pm"]["par"][k], 4) for k in PM_KEYS}
+                        if state["pm"]["trusted"] else None),
+            "diss": (round(d, 1) if (d := pm_dissipation(state["temp"], state["act"],
+                                                         state["power"])) else None),
             "ts": time.time(),
         }
         write_file_safe(STATUS + ".tmp", json.dumps(payload))
@@ -766,6 +812,47 @@ def append_history(mode):
                 write_file_safe(HISTORY, "".join(lines[-HIST_KEEP:]))
     except OSError:
         pass
+
+
+# TEMP(trace): 数据确认后删除
+def append_trace(mode):
+    """每拍一行，按天分文件，保留 TRACE_DAYS 天。字段尽量用原始读数，方便事后重放。"""
+    try:
+        day = time.strftime("%Y-%m-%d")
+        if state.get("trace_day") != day:
+            os.makedirs(TRACE_DIR, mode=0o755, exist_ok=True)
+            for name in os.listdir(TRACE_DIR):
+                if name.endswith(".jsonl") and name[:10] < time.strftime(
+                        "%Y-%m-%d", time.localtime(time.time() - TRACE_DAYS * 86400)):
+                    os.unlink(os.path.join(TRACE_DIR, name))
+            state["trace_day"] = day
+        pm = state["pm"]
+        append_file_safe(os.path.join(TRACE_DIR, day + ".jsonl"), json.dumps({
+            "ts": round(time.time(), 1), "mode": mode, "pf": state["profile"],
+            "ctl": state.get("ctl"), "temp": round(state["temp"], 2),
+            "w": round(state["power"], 2),                      # 控制实际使用的功耗
+            "sys_w": state.get("sys_w_raw"),                   # macmon 原始值（含故障值）
+            "io_w": state.get("io_w"),                         # ioreg 适配器读数
+            "charge_w": round(state.get("charge_w", 0.0), 2),
+            "bl_ma": state.get("backlight_ma"), "lid": state.get("clamshell"),
+            "act": state["act"], "cmd": round(state["rpm"]), "manual": state["manual"],
+            "batt": state["on_batt"], "in_low": state["in_low"],
+            "ts_hat": round(pm["ts"], 2) if pm["ts"] is not None else None,
+            "trusted": pm["trusted"]}) + "\n")
+    except OSError:
+        pass
+
+
+# TEMP(trace): 数据确认后删除
+def read_clamshell():
+    """合盖状态（True=合上）；读不到返回 None。用于核对合盖时背光电流是否为 0。"""
+    try:
+        out = subprocess.run([IOREG, "-r", "-k", "AppleClamshellState", "-d", "1"],
+                             capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r'"AppleClamshellState"\s*=\s*(Yes|No)', out)
+        return (m.group(1) == "Yes") if m else None
+    except Exception:
+        return None
 
 
 def read_command():
@@ -814,6 +901,7 @@ def handle_command():
     elif verb == "resetmodel":
         state["gains"] = {}
         state["ffmap"] = {}
+        state["pm"] = pm_init()
         state["integ"] = 0.0
         state["model_dirty"] = True
         save_model(force=True)
@@ -858,7 +946,7 @@ def switch_battery(on):
     log("battery saver %s (profile=%s)" % ("on" if on else "off", state["profile"]))
 
 
-def control_tick(temp):
+def control_tick(temp, sys_w=None):
     state["ticks"] += 1
     state["temp"] = temp
     slow = temp if state["t_slow"] is None else state["t_slow"]
@@ -878,10 +966,22 @@ def control_tick(temp):
         state["power"] = read_power_watts() or 0.0
         write_status("degraded")
         return
-    watts = read_power_watts()
+    watts = read_power_watts()           # 同时刷新充电功率；macmon 不可用时的回退
+    state["io_w"], state["sys_w_raw"] = watts, sys_w     # TEMP(trace): 数据确认后删除
+    if sys_w is not None:                # macmon 每拍实测，ioreg 约一分钟才更新一次
+        # 偶发单拍尖峰（实测 120 W、200 W、5516 W）：取最近三拍中位数
+        if 0 < sys_w < PM_W_MAX:
+            state["w_raw"] = (state.get("w_raw", []) + [sys_w])[-3:]
+        if state.get("w_raw"):
+            watts = sorted(state["w_raw"])[len(state["w_raw"]) // 2]
     state["power"] = watts or 0.0
     act = read_fan_field("F0Ac")
     state["act"] = int(act) if act else 0
+    if state["ticks"] % BACKLIGHT_EVERY == 1:
+        state["backlight_ma"] = read_backlight_ma()
+        state["clamshell"] = read_clamshell()            # TEMP(trace): 数据确认后删除
+    if watts:
+        pm_observe(temp, watts, state["act"], gap)
 
 
     handle_command()
@@ -938,26 +1038,6 @@ def control_tick(temp):
     state["w_slow"] = state["w_slow"] * 0.90 + w * 0.10
     state["w_ff"] = state["w_ff"] * 0.85 + w * 0.15
 
-    # 热模型辨识：dT/dt 用最近 5 个采样点的最小二乘斜率（无相位滞后，抗传感器噪声）
-    now = time.time()
-    hist = state.setdefault("dtq", [])
-    hist.append((now, temp))
-    del hist[:-5]
-    # 电池下功耗值滞后约一分钟，与 3 秒级的温度斜率对不上，不喂给辨识
-    if w > 8 and state["act"] > 0 and len(hist) == 5 and not state["on_batt"]:
-        t0 = hist[0][0]
-        xs = [p[0] - t0 for p in hist]
-        ys = [p[1] for p in hist]
-        mx = sum(xs) / 5.0
-        my = sum(ys) / 5.0
-        den = sum((x - mx) ** 2 for x in xs)
-        dtemp_dt = (sum((xs[i] - mx) * (ys[i] - my) for i in range(5)) / den) if den > 1e-6 else 0.0
-        tm_add(temp, state["act"], w, dtemp_dt)
-        if state["tm"]["since_fit"] >= TM_REFIT_EVERY:
-            state["tm"]["since_fit"] = 0
-            tm_fit()
-            state["model_dirty"] = True
-
     # 前馈需求调制：整机功耗里有相当部分（屏幕/外设/充电损耗）并不进散热片，
     # 纯按瓦数拉转速会系统性过冲。温度距目标越远、且没有上升趋势，前馈越收敛；
     # 逼近目标或正在爬升时才完全放开——"压得住就不必吼"。
@@ -969,7 +1049,7 @@ def control_tick(temp):
     state["ff_demand"] = demand
     # 低转区判定：温度有足够富余、功耗不高时，才把下限放到 0。
     # 用平滑温度而非瞬时值：核心温度单拍就能跳数度，按瞬时值或其趋势判定会让风扇反复起停。
-    # 迟滞：进入要 target−8，退出只要 target−4，避免在阈值附近反复停转/起转。
+    # 迟滞：进入要 target−5，到 target 才退出，避免在阈值附近反复停转/起转。
     floor = fan_min
     if state["low_range"]:
         margin = LOW_MARGIN_OFF if state["in_low"] else LOW_MARGIN_ON
@@ -1000,10 +1080,16 @@ def control_tick(temp):
             state["model_dirty"] = True
     save_model()
 
-    cmd_raw = ff + spike + damp + p["kp"] * err + state["integ"]
+    ceil = fan_min + (fan_max - fan_min) * p["cap_frac"]
+    if state["pm"]["trusted"] and state["pm"]["ts"] is not None:
+        state["ctl"] = "mpc"
+        state["integ"] = 0.0             # 切回 PI 时从零开始，不带旧积分
+        cmd_raw = mpc_rpm(p, w, floor, ceil, max(1.0, min(gap, PM_GAP)))
+    else:
+        state["ctl"] = "pi"
+        cmd_raw = ff + spike + damp + p["kp"] * err + state["integ"]
 
     # 抗饱和反算：输出钳位与斜率限幅都是饱和环节，两者都要泄积分
-    ceil = fan_min + (fan_max - fan_min) * p["cap_frac"]
     if cmd_raw > ceil:
         state["integ"] -= 0.06 * (cmd_raw - ceil)
     elif cmd_raw < floor:
@@ -1048,8 +1134,8 @@ def control_tick(temp):
 
     if abs(state["rpm"] - state["written"]) >= WRITE_BAND:
         write_rpm(state["rpm"])
-        log("temp=%.1f w=%.0f ff=%d(d%.2f) integ=%+d rpm=%d" %
-            (temp, state["w_ff"], ff, demand, state["integ"], state["rpm"]))
+        log("temp=%.1f w=%.0f %s ff=%d(d%.2f) integ=%+d rpm=%d" %
+            (temp, w, state["ctl"], ff, demand, state["integ"], state["rpm"]))
     write_status("manual")
 
 
@@ -1110,7 +1196,7 @@ def main():
     signal.signal(signal.SIGTERM, bail)
     signal.signal(signal.SIGINT, bail)
     state["machine"] = machine_id()
-    state["tm"] = tm_init()
+    state["pm"] = pm_init()
     load_model()
     if not preflight():
         time.sleep(60)                   # 让 launchd 的 KeepAlive 慢速重试而非狂刷
@@ -1141,12 +1227,14 @@ def main():
                 time.sleep(3)
                 continue
             try:
-                temp = json.loads(line)["temp"]["cpu_temp_avg"]
-            except (ValueError, KeyError):
+                mj = json.loads(line)
+                temp = mj["temp"]["cpu_temp_avg"]
+                sys_w = mj.get("sys_power")
+            except (ValueError, KeyError, TypeError):
                 continue
             if temp and temp > 1:
                 try:
-                    control_tick(temp)
+                    control_tick(temp, sys_w if isinstance(sys_w, (int, float)) else None)
                     state["tick_errors"] = 0
                 except Exception as e:          # 单拍异常不应导致风扇失控
                     state["tick_errors"] = state.get("tick_errors", 0) + 1

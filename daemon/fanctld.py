@@ -584,7 +584,9 @@ def mpc_rpm(p, w, floor, ceil, dt):
     m = p["mpc"]
     heat = pm_heat(w, state.get("backlight_ma", 0.0), par)
     sf = spin_floor()
-    u0 = state["rpm"]
+    # 变化惩罚按「可调区间」内的变化计：0 与起转门限之间是硬跳变（停/起转），
+    # 不是可以平滑的变速。若按全量计，停转要付 (门限)² 的代价，冷机时风扇会永远卡在门限上。
+    u0 = max(state["rpm"], sf)
     cands = [0.0] if floor <= 0 else []
     u = max(floor, sf)
     while u < ceil:
@@ -599,7 +601,7 @@ def mpc_rpm(p, w, floor, ceil, dt):
             e = ts + par["rj"] * heat - p["target"]
             cost += m["wt"] * e * e if e > 0 else 0.0
         cost = (cost / (PM_H * 2) + m["wu"] * (u / 1000.0) ** m["pu"]
-                + m["wd"] * ((u - u0) / 1000.0) ** 2)
+                + m["wd"] * ((max(u, sf) - u0) / 1000.0) ** 2)
         if best is None or cost < best[0]:
             best = (cost, u)
     return best[1]

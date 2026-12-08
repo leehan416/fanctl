@@ -120,5 +120,14 @@ check("cool runs cooler than quiet", res[("cool", True)]["mean_t"] < res[("quiet
 check("quiet changes speed less than cool", res[("quiet", True)]["tv"] < res[("cool", True)]["tv"])
 check("eco spins slower than balanced", res[("eco", True)]["mean_rpm"] < res[("balanced", True)]["mean_rpm"])
 
+# ---- 3. 低转区、远低于目标：转速惩罚应让风扇从起转门限停下，
+#         而不是被「转速变化」惩罚卡在门限上（越过死区是硬跳变，不是可平滑的变速）
+for pf in ("quiet", "balanced", "cool", "eco"):
+    fresh(pf)
+    f.state["pm"].update(par=dict(TRUE), trusted=True, ts=40.0)
+    f.state["rpm"] = f.spin_floor()
+    u = f.mpc_rpm(f.PROFILES[pf], 8.0, 0.0, 6800.0, DT)
+    check("%s: cold fan at spin floor stops" % pf, u == 0.0, "chose %d" % u)
+
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

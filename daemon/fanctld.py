@@ -1012,12 +1012,13 @@ def control_tick(temp, sys_w=None):
     demand = max(0.0, min(1.0, demand))
     state["ff_demand"] = demand
     # 低转区判定：温度有足够富余、功耗不高时，才把下限放到 0。
-    # 用平滑温度而非瞬时值：核心温度单拍就能跳数度，按瞬时值或其趋势判定会让风扇反复起停。
+    # 温度与功耗都用平滑值而非瞬时值：核心温度单拍就能跳数度、功耗单拍就能越过 LOW_POWER_MAX，
+    # 按瞬时值判定会让风扇转一拍就停、反复起停。
     # 迟滞：进入要 target−5，到 target 才退出，避免在阈值附近反复停转/起转。
     floor = fan_min
     if state["low_range"]:
         margin = LOW_MARGIN_OFF if state["in_low"] else LOW_MARGIN_ON
-        if state["t_slow"] < p["target"] - margin and (watts or 0.0) < LOW_POWER_MAX:
+        if state["t_slow"] < p["target"] - margin and state["w_ff"] < LOW_POWER_MAX:
             floor = 0.0
             state["in_low"] = True
         else:

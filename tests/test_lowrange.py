@@ -83,5 +83,11 @@ starts = sum(1 for i in range(101, 400) if tr[i - 1][0] == 0 and tr[i][0] > 0)
 check("稳定后起转次数 ≤ 1", starts <= 1, "实际 %d 次" % starts)
 check("仍能保持停转", tr[-1][0] == 0, "末端 %d rpm" % tr[-1][0])
 
+print("6) 轻载下功耗单拍越过 LOW_POWER_MAX 不应引发起停")
+spikes = [f.LOW_POWER_MAX + 3.0 if i % 20 == 0 else 15.0 for i in range(400)]
+tr = run(spikes, low_range=True, t0=40.0 + SHIFT)
+starts = sum(1 for i in range(101, 400) if tr[i - 1][0] == 0 and tr[i][0] > 0)
+check("稳定后起转次数 ≤ 1", starts <= 1, "实际 %d 次" % starts)
+
 print("\n总计: %s" % ("全部通过" if ok else "存在失败"))
 sys.exit(0 if ok else 1)
